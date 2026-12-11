@@ -3,6 +3,7 @@ import {
   getAuth, connectAuthEmulator, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
   getRedirectResult, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   sendPasswordResetEmail, updateProfile, signOut,
+  reauthenticateWithPopup, reauthenticateWithCredential, EmailAuthProvider, deleteUser,
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
 import {
   initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager,
@@ -90,6 +91,33 @@ export async function registerWithEmail(name, email, pass) {
 
 export const resetPassword = (email) => sendPasswordResetEmail(auth, email);
 export const logout = () => signOut(auth);
+
+/** Hesabı ve kullanıcıya ait tüm verileri kalıcı olarak siler. */
+export async function deleteAccount(askPassword) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Oturum yok.");
+  // Firebase, hesap silmeden önce yakın zamanda giriş yapılmış olmasını ister.
+  const isGoogle = user.providerData.some((p) => p.providerId === "google.com");
+  if (isGoogle) {
+    await reauthenticateWithPopup(user, new GoogleAuthProvider());
+  } else {
+    const pass = await askPassword();
+    if (!pass) throw Object.assign(new Error("İptal edildi."), { code: "cancelled" });
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pass));
+  }
+  const uid = user.uid;
+  for (const col of [txCol(uid), recCol(uid), catCol(uid)]) {
+    let snap = await getDocs(col);
+    while (!snap.empty) {
+      const batch = writeBatch(db);
+      snap.docs.slice(0, 450).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      snap = await getDocs(col);
+    }
+  }
+  await deleteDoc(userDoc(uid));
+  await deleteUser(user);
+}
 
 // ---------- Veri (yalnızca users/{uid}/...) ----------
 const userDoc = (uid) => doc(db, "users", uid);

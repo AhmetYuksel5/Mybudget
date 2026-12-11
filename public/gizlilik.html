@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gizlilik Politikası · My Budget</title>
+  <meta name="description" content="My Budget uygulamasının gizlilik politikası ve hesap silme bilgileri" />
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <style>
+    :root { color-scheme: light dark; --bg:#f4f6f8; --fg:#0f172a; --muted:#64748b; --card:#fff; --line:#e2e8f0; --accent:#0f766e; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#0b1220; --fg:#e2e8f0; --muted:#94a3b8; --card:#131c2e; --line:#243049; --accent:#14b8a6; } }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; }
+    main { max-width: 760px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1.5rem 1.5rem .5rem; }
+    h1 { font-size:1.6rem; margin:0 0 .25rem; }
+    h2 { font-size:1.1rem; margin:1.75rem 0 .5rem; }
+    p, li { font-size:.97rem; }
+    .muted { color:var(--muted); font-size:.9rem; }
+    a { color:var(--accent); }
+    ul { padding-left:1.2rem; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Gizlilik Politikası</h1>
+    <p class="muted">My Budget · Son güncelleme: 11 Aralık 2026</p>
+
+    <p>My Budget, kişisel gelir ve giderlerini takip etmen için hazırlanmış bir bütçe uygulamasıdır. Bu sayfa hangi verilerin toplandığını, nasıl kullanıldığını ve verilerini nasıl silebileceğini anlatır.</p>
+
+    <h2>Uygulamayı sunan</h2>
+    <p>Yeşil Tesis Temizlik Hizmetleri Ticaret Limited Şirketi<br />
+      Halıcıoğlu Mah. Kapı Kahyası Sk. Güngör Apt. No:14 A Beyoğlu İstanbul<br />
+      E-posta: <a href="mailto:bilgi@yesiltemizlik.com">bilgi@yesiltemizlik.com</a></p>
+
+    <h2>Toplanan veriler</h2>
+    <ul>
+      <li><b>Hesap bilgileri:</b> Ad, e-posta adresi ve Google ile girişte Google hesabının temel profil bilgileri (ad, e-posta, profil fotoğrafı bağlantısı).</li>
+      <li><b>Girdiğin finansal kayıtlar:</b> Gelir ve gider tutarları, tarihleri, kategoriler, notlar, aile üyesi etiketleri, düzenli ödemeler, açılış bakiyesi ve döviz kurları.</li>
+      <li><b>Fiş ve ekstre dosyaları:</b> "Fiş tara" ya da PDF/fotoğraf ekstre yüklediğinde dosya, içindeki bilgilerin okunması için işlenir. Dosyanın kendisi saklanmaz, yalnızca senin onayladığın kayıtlar hesabına yazılır.</li>
+      <li><b>Teknik veriler:</b> Uygulamanın kötüye kullanımını önlemek için cihaz ve tarayıcıdan alınan güvenlik doğrulama bilgileri (Firebase App Check / reCAPTCHA).</li>
+    </ul>
+    <p>Konum, rehber, mikrofon ve reklam kimliği gibi veriler toplanmaz. Uygulamada reklam yoktur.</p>
+
+    <h2>Verilerin kullanımı</h2>
+    <ul>
+      <li>Hesabını oluşturmak ve girişini sağlamak.</li>
+      <li>Kayıtlarını saklamak, özet, döküm ve bakiye hesaplarını göstermek.</li>
+      <li>Fiş ve ekstrelerden tutar, tarih ve ürün bilgilerini otomatik okumak.</li>
+      <li>Uygulamanın güvenliğini sağlamak.</li>
+    </ul>
+    <p>Veriler satılmaz, reklam ya da profilleme amacıyla kullanılmaz ve başka kullanıcılarla paylaşılmaz. Her kullanıcı yalnızca kendi kayıtlarını görebilir.</p>
+
+    <h2>Hizmet sağlayıcılar</h2>
+    <p>Uygulama Google'ın Firebase altyapısı üzerinde çalışır. Veriler Google Cloud sunucularında (Avrupa bölgesi) saklanır ve aktarım sırasında şifrelenir (HTTPS/TLS).</p>
+    <ul>
+      <li><b>Firebase Authentication:</b> Giriş ve hesap yönetimi.</li>
+      <li><b>Cloud Firestore:</b> Kayıtların saklanması.</li>
+      <li><b>Firebase AI Logic (Google Gemini):</b> Fiş ve ekstre dosyalarının okunması.</li>
+      <li><b>Firebase App Check / reCAPTCHA:</b> Kötüye kullanımın önlenmesi.</li>
+    </ul>
+
+    <h2>Saklama süresi</h2>
+    <p>Kayıtların, hesabını silene kadar saklanır. Tek bir kaydı istediğin zaman uygulamadan silebilirsin.</p>
+
+    <h2 id="hesap-silme">Hesabını ve verilerini silme</h2>
+    <p>Uygulamada <b>Ayarlar &gt; Hesabı sil &gt; Hesabımı ve verilerimi sil</b> adımlarını izle. Hesabın ve tüm kayıtların (işlemler, düzenli ödemeler, kategoriler, ayarlar) anında ve kalıcı olarak silinir.</p>
+    <p>Uygulamaya erişemiyorsan kayıtlı e-posta adresinden <a href="mailto:bilgi@yesiltemizlik.com?subject=My%20Budget%20hesap%20silme">bilgi@yesiltemizlik.com</a> adresine "My Budget hesap silme" konulu bir e-posta gönder. Talebin 30 gün içinde yerine getirilir.</p>
+
+    <h2>Haklarınız</h2>
+    <p>6698 sayılı Kişisel Verilerin Korunması Kanunu kapsamında verilerine erişme, düzeltilmesini ya da silinmesini isteme haklarına sahipsin. Kayıtlarını Ayarlar &gt; Veriler bölümünden CSV olarak indirebilirsin. Diğer talepler için yukarıdaki e-posta adresine yazabilirsin.</p>
+
+    <h2>Çocuklar</h2>
+    <p>Uygulama 18 yaşından küçükler için tasarlanmamıştır.</p>
+
+    <h2>Değişiklikler</h2>
+    <p>Bu politika güncellendiğinde yeni hali bu sayfada yayınlanır ve üstteki tarih değişir.</p>
+  </div>
+</main>
+</body>
+</html>

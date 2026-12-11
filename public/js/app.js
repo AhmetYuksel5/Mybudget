@@ -200,6 +200,19 @@ function subscribeMonth() {
 $("#prev-month").addEventListener("click", () => { state.month = shiftMonth(state.month, -1); subscribeMonth(); });
 $("#next-month").addEventListener("click", () => { state.month = shiftMonth(state.month, 1); subscribeMonth(); });
 $("#logout-btn").addEventListener("click", () => fb.logout());
+$("#delete-account-btn").addEventListener("click", async () => {
+  if (!confirm("Hesabın ve tüm kayıtların kalıcı olarak silinecek. Bu işlem geri alınamaz. Devam edilsin mi?")) return;
+  const btn = $("#delete-account-btn");
+  btn.disabled = true;
+  try {
+    await fb.deleteAccount(async () => prompt("Onay için şifreni gir:"));
+    toast("Hesabın ve verilerin silindi.");
+  } catch (e) {
+    if (e?.code !== "cancelled") toast(authMsg(e));
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // ---------- Gezinme ----------
 $$("[data-nav]").forEach((b) => b.addEventListener("click", () => {
