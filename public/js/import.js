@@ -144,7 +144,7 @@ function pickCategory(p) {
 function renderPreview() {
   const { $, esc, num } = ctx.helpers;
   const catOpts = (p) => ctx.state.categories.filter((c) => c.type === p.type)
-    .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("");
+    .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("") + ctx.helpers.newCatOption;
   const matchCell = (p, i) => !p.match ? "" : `<br><label class="small"><input type="checkbox" data-match="${i}" ${p.useMatch ? "checked" : ""} />
       🧾 fişle eşleştir: ${esc(p.match.store || p.match.note || "")} · ${esc(p.match.date)}${p.match.splits ? " · bölünmüş" : ""}</label>${p.ambiguous ? ' <span class="tag warn">birden çok aday</span>' : ""}`;
   $("#import-preview").innerHTML = `<tr><th></th><th>Tarih</th><th>Açıklama</th><th>Kategori</th><th class="num">Tutar</th></tr>` +
@@ -240,11 +240,16 @@ export function setup(c) {
   };
   c.helpers.$$(".import-input").forEach((inp) => inp.addEventListener("change", onImportFile));
   ["#map-date", "#map-desc", "#map-amount", "#map-credit", "#map-sign"].forEach((s) => $(s).addEventListener("change", applyMapping));
-  $("#import-preview").addEventListener("change", (e) => {
+  $("#import-preview").addEventListener("change", async (e) => {
     if (e.target.dataset.inc) parsed[+e.target.dataset.inc].include = e.target.checked;
     if (e.target.dataset.cat) {
       const p = parsed[+e.target.dataset.cat];
-      p.categoryId = e.target.value;
+      let id = e.target.value;
+      if (id === c.helpers.NEW_CAT) {
+        id = await c.helpers.askNewCategory(p.type);
+        if (!id) return renderPreview(); // vazgeçildi: eski seçim geri gelir
+      }
+      p.categoryId = id;
       p.changed = true;
       // Aynı işyerinden gelen diğer satırlar da (elle seçilmediyse) aynı kategoriye geçer
       const key = c.fb.merchantKey(p.note);
@@ -255,7 +260,8 @@ export function setup(c) {
           o.categoryId = p.categoryId; o.src = "öğrenildi"; n++;
         }
       });
-      if (n) { renderPreview(); toast(`Aynı yerden ${n} satır daha değişti`); }
+      renderPreview();
+      if (n) toast(`Aynı yerden ${n} satır daha değişti`);
     }
     if (e.target.dataset.match) {
       const p = parsed[+e.target.dataset.match];
@@ -340,8 +346,15 @@ export function setup(c) {
 
   function renderReceipt() {
     const { num } = c.helpers;
+    // Yeniden çizerken elle düzeltilen mağaza/tarih/toplam kaybolmasın
+    if ($("#r-store")) {
+      receipt.store = $("#r-store").value;
+      receipt.date = $("#r-date").value || receipt.date;
+      const t = c.helpers.parseAmount($("#r-total").value);
+      if (t > 0) receipt.total = t;
+    }
     const expCats = c.state.categories.filter((x) => x.type === "expense");
-    const opts = (sel) => expCats.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.icon || "")} ${esc(x.name)}</option>`).join("");
+    const opts = (sel) => expCats.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.icon || "")} ${esc(x.name)}</option>`).join("") + c.helpers.newCatOption;
     const m = cat.findBankFor({ total: receipt.total, date: receipt.date, store: receipt.chain || receipt.store });
     receipt.bank = m;
     if (receipt.useBank === undefined) receipt.useBank = !!m && !m.ambiguous;
@@ -377,16 +390,21 @@ export function setup(c) {
       parts.map((p) => { const k = c.helpers.catById(p.categoryId); return `${esc(k.icon || "")} ${esc(k.name)} ${esc(money(p.amount))}`; }).join(" · ")}</p>` : "";
   }
 
-  $("#receipt-result").addEventListener("change", (e) => {
+  $("#receipt-result").addEventListener("change", async (e) => {
     if (e.target.dataset.item) {
       const i = receipt.items[+e.target.dataset.item];
-      i.categoryId = e.target.value;
+      let id = e.target.value;
+      if (id === c.helpers.NEW_CAT) {
+        id = await c.helpers.askNewCategory("expense");
+        if (!id) return renderReceipt();
+      }
+      i.categoryId = id;
       i.src = "elle";
       // Fişte aynı ürün birden çok satırdaysa hepsi değişir
       const k = c.fb.productKey(i.product || i.name);
       let n = 0;
       receipt.items.forEach((o) => { if (o !== i && o.src !== "elle" && k && c.fb.productKey(o.product || o.name) === k) { o.categoryId = i.categoryId; n++; } });
-      if (n) renderReceipt(); else renderSplit();
+      renderReceipt();
     }
     if (e.target.id === "r-match") receipt.useBank = e.target.checked;
     if (e.target.id === "r-total") renderSplit();

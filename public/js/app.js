@@ -395,18 +395,57 @@ $("#cat-list").addEventListener("click", async (e) => {
 });
 
 const PALETTE = ["#22c55e", "#f59e0b", "#6366f1", "#0ea5e9", "#ef4444", "#14b8a6", "#8b5cf6", "#ec4899", "#f97316", "#64748b"];
+/** Kategori ekler; aynı adda varsa onu döndürür. Yeni kategori listelere hemen düşsün diye yerel duruma da eklenir. */
+async function createCategory(name, type, icon) {
+  const same = state.categories.find((c) => c.type === type && c.name.toLocaleLowerCase("tr") === name.toLocaleLowerCase("tr"));
+  if (same) return same.id;
+  const order = Math.max(0, ...state.categories.map((c) => c.order || 0)) + 1;
+  const data = { name, type, icon: icon || "•", color: PALETTE[order % PALETTE.length], budget: 0, order };
+  const ref = await fb.addCategory(state.user.uid, data);
+  if (!state.categories.some((c) => c.id === ref.id)) state.categories = [...state.categories, { id: ref.id, ...data }];
+  return ref.id;
+}
 $("#cat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const name = f.elements.name.value.trim();
   if (!name) return;
-  const order = Math.max(0, ...state.categories.map((c) => c.order || 0)) + 1;
-  await fb.addCategory(state.user.uid, {
-    name, type: f.type.value, icon: f.icon.value.trim() || "•",
-    color: PALETTE[order % PALETTE.length], budget: 0, order,
-  });
+  await createCategory(name, f.type.value, f.icon.value.trim());
   f.reset();
   toast("Kategori eklendi");
+});
+
+// Kategori listelerindeki "Yeni kategori…" seçeneği: küçük pencere açar, eklenen kategorinin id'sini döndürür
+const NEW_CAT = "__new__";
+const newCatOption = `<option value="${NEW_CAT}">➕ Yeni kategori…</option>`;
+const ncDlg = $("#newcat-dialog");
+let ncResolve = null;
+function askNewCategory(type) {
+  const f = $("#newcat-form");
+  f.reset();
+  $("#newcat-error").textContent = "";
+  $("#newcat-title").textContent = type === "income" ? "Yeni gelir kategorisi" : "Yeni gider kategorisi";
+  ncDlg.dataset.type = type;
+  ncDlg.showModal();
+  setTimeout(() => f.elements.name.focus(), 50);
+  return new Promise((res) => (ncResolve = res));
+}
+function ncDone(id) { const r = ncResolve; ncResolve = null; ncDlg.close(); r?.(id); }
+$("#newcat-cancel").addEventListener("click", () => ncDone(null));
+ncDlg.addEventListener("cancel", () => ncDone(null));
+$("#newcat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const name = f.elements.name.value.trim();
+  if (!name) return;
+  try {
+    const id = await createCategory(name, ncDlg.dataset.type, f.icon.value.trim());
+    toast(`"${name}" kategorisi eklendi`);
+    render();
+    ncDone(id);
+  } catch (err) {
+    $("#newcat-error").textContent = "Eklenemedi: " + (err.code || err.message);
+  }
 });
 
 function renderMemberChips() {
@@ -642,10 +681,12 @@ const txForm = $("#tx-form");
 function fillCategoryOptions(type, selected) {
   const cats = state.categories.filter((c) => c.type === type);
   txForm.categoryId.innerHTML = cats.map((c) =>
-    `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("");
+    `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("") + newCatOption;
+  lastCat = txForm.categoryId.value;
 }
 
 let virtualCtx = null; // düzenli ödemeden açılan form: { r, occ }
+let lastCat = ""; // "Yeni kategori…" vazgeçilirse geri dönülecek seçim
 let catTouched = false; // kullanıcı kategoriyi kendisi seçtiyse otomatik tahmin üzerine yazmaz
 
 function openTx(tx = null, opts = {}) {
@@ -700,7 +741,12 @@ function itemsTable(items) {
 }
 
 $$('input[name="type"]', txForm).forEach((r) => r.addEventListener("change", () => fillCategoryOptions(txForm.type.value)));
-txForm.categoryId.addEventListener("change", () => (catTouched = true));
+txForm.categoryId.addEventListener("change", async () => {
+  catTouched = true;
+  if (txForm.categoryId.value !== NEW_CAT) return (lastCat = txForm.categoryId.value);
+  const id = await askNewCategory(txForm.type.value);
+  fillCategoryOptions(txForm.type.value, id || lastCat);
+});
 // Açıklama yazılınca öğrenilmiş kurala ya da sözlüğe göre kategori otomatik seçilir
 txForm.note.addEventListener("input", () => {
   if (catTouched) return;
@@ -818,7 +864,7 @@ $("#export-btn").addEventListener("click", async () => {
 });
 
 // ---------- PWA ----------
-const helpers = { txParts: cat.txParts, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
+const helpers = { txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));
 let analysis = null;
 import("./analysis.js").then((m) => { m.setup({ fb, state, helpers }); analysis = m; render(); });

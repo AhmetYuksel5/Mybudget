@@ -381,6 +381,22 @@
   </dialog>
 
   <!-- Fiş tarama -->
+  <dialog id="newcat-dialog">
+    <form method="dialog" id="newcat-form">
+      <h3 id="newcat-title">Yeni kategori</h3>
+      <div class="inline-form">
+        <input name="icon" maxlength="4" placeholder="🙂" class="icon-input" aria-label="Simge" />
+        <input name="name" maxlength="40" placeholder="Kategori adı" required aria-label="Kategori adı" />
+      </div>
+      <p id="newcat-error" class="error"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="newcat-cancel">Vazgeç</button>
+        <button type="submit" class="btn btn-primary">Ekle</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="receipt-dialog" class="wide">
     <form method="dialog">
       <h3>Fiş tara</h3>
