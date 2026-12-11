@@ -9,7 +9,7 @@ import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, query, where,
   orderBy, onSnapshot, serverTimestamp, writeBatch,
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
-import { firebaseConfig, AI_MODEL } from "./firebase-config.js";
+import { firebaseConfig, AI_MODEL, RECAPTCHA_SITE_KEY } from "./firebase-config.js";
 
 // Yerel geliştirme: localhost'ta ve ayar yoksa Firebase emülatörlerine bağlan (npm run serve).
 const useEmulator = ["localhost", "127.0.0.1"].includes(location.hostname) && !firebaseConfig.apiKey;
@@ -25,6 +25,21 @@ async function loadConfig() {
 
 const config = await loadConfig();
 export const app = initializeApp(config);
+
+// App Check: yapay zeka (AI Logic) istekleri yalnızca bu uygulamadan gelirse kabul edilir.
+let appCheck = null;
+if (!useEmulator && RECAPTCHA_SITE_KEY) {
+  try {
+    const ac = await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-app-check.js");
+    appCheck = ac.initializeAppCheck(app, {
+      provider: new ac.ReCaptchaEnterpriseProvider(RECAPTCHA_SITE_KEY),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (e) {
+    console.warn("App Check başlatılamadı", e);
+  }
+}
+
 export const auth = getAuth(app);
 auth.languageCode = "tr";
 if (useEmulator) connectAuthEmulator(auth, `http://${location.hostname}:9099`, { disableWarnings: true });
@@ -170,7 +185,7 @@ let _ai;
 async function aiModule() {
   if (!_ai) {
     const m = await import("https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js");
-    const ai = m.getAI(app, { backend: new m.GoogleAIBackend() });
+    const ai = m.getAI(app, { backend: new m.GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
     _ai = { m, ai };
   }
   return _ai;

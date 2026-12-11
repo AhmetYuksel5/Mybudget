@@ -18,4 +18,7 @@ export const firebaseConfig = {
 
 // Fiş / ekstre okuma için kullanılacak Gemini modeli (Firebase AI Logic).
 // Firebase Console > AI Logic bölümünden etkinleştirilmesi gerekir.
+// App Check (reCAPTCHA Enterprise) site anahtarı. Gizli değildir; yapay zeka isteklerini korur.
+export const RECAPTCHA_SITE_KEY = "6LcrUUUuAAAAAM5gMv5z0dqVW7fAf0ADJ_OwwUq8";
+
 export const AI_MODEL = "gemini-3.5-flash-lite";
