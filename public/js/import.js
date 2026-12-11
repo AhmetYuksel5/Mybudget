@@ -246,6 +246,16 @@ export function setup(c) {
       const p = parsed[+e.target.dataset.cat];
       p.categoryId = e.target.value;
       p.changed = true;
+      // Aynı işyerinden gelen diğer satırlar da (elle seçilmediyse) aynı kategoriye geçer
+      const key = c.fb.merchantKey(p.note);
+      let n = 0;
+      if (key) parsed.forEach((o) => {
+        if (o !== p && !o.changed && o.type === p.type && !(o.match && o.useMatch && o.match.splits)
+          && c.fb.merchantKey(o.note) === key && o.categoryId !== p.categoryId) {
+          o.categoryId = p.categoryId; o.src = "öğrenildi"; n++;
+        }
+      });
+      if (n) { renderPreview(); toast(`Aynı yerden ${n} satır daha değişti`); }
     }
     if (e.target.dataset.match) {
       const p = parsed[+e.target.dataset.match];
@@ -372,7 +382,11 @@ export function setup(c) {
       const i = receipt.items[+e.target.dataset.item];
       i.categoryId = e.target.value;
       i.src = "elle";
-      renderSplit();
+      // Fişte aynı ürün birden çok satırdaysa hepsi değişir
+      const k = c.fb.productKey(i.product || i.name);
+      let n = 0;
+      receipt.items.forEach((o) => { if (o !== i && o.src !== "elle" && k && c.fb.productKey(o.product || o.name) === k) { o.categoryId = i.categoryId; n++; } });
+      if (n) renderReceipt(); else renderSplit();
     }
     if (e.target.id === "r-match") receipt.useBank = e.target.checked;
     if (e.target.id === "r-total") renderSplit();

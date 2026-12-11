@@ -190,3 +190,12 @@ export function bootstrapRules() {
     learnMerchant(o.text, catId);
   }
 }
+
+/** Aynı işyerine ait diğer kayıtlar (bölünmüş fişler ve planlı/düzenli kayıtlar hariç) */
+export function similarTx(t, categoryId) {
+  const keys = new Set([t.store, t.bankNote, t.note].map((x) => ctx.fb.merchantKey(x)).filter(Boolean));
+  if (!keys.size) return [];
+  return ctx.state.allTx.filter((o) => o.id !== t.id && o.type === t.type && !o.planned && !o.recurringId
+    && !o.splits?.length && o.categoryId !== categoryId
+    && [o.store, o.bankNote, o.note].some((x) => keys.has(ctx.fb.merchantKey(x))));
+}

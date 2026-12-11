@@ -194,6 +194,14 @@ export const getAllTransactions = async (uid) =>
   (await getDocs(query(txCol(uid), orderBy("date", "desc")))).docs.map((d) => ({ id: d.id, ...d.data() }));
 
 export const addTransaction = (uid, data) => addDoc(txCol(uid), { ...data, createdAt: serverTimestamp() });
+/** Birden çok işlemin kategorisini tek seferde değiştirir (benzer işyerleri) */
+export async function setCategoryMany(uid, ids, categoryId) {
+  for (let i = 0; i < ids.length; i += 400) {
+    const batch = writeBatch(db);
+    ids.slice(i, i + 400).forEach((id) => batch.update(doc(txCol(uid), id), { categoryId, updatedAt: serverTimestamp() }));
+    await batch.commit();
+  }
+}
 export const updateTransaction = (uid, id, data) =>
   updateDoc(doc(txCol(uid), id), { ...data, updatedAt: serverTimestamp() });
 export const deleteTransaction = (uid, id) => deleteDoc(doc(txCol(uid), id));

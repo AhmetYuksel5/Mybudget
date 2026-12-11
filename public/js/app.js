@@ -736,6 +736,7 @@ txForm.addEventListener("submit", async (e) => {
     planned: txForm.planned.checked,
   };
   let p;
+  let similar = [];
   if (!state.editingId && !virtualCtx && txForm.repeat.checked) {
     const endMonth = txForm.endMonth.value || null;
     p = fb.addRecurring(uid, {
@@ -753,6 +754,7 @@ txForm.addEventListener("submit", async (e) => {
     if (old && old.categoryId !== data.categoryId) {
       if (old.splits) data.splits = fb.removeField();
       cat.learnMerchant(old.store || old.bankNote || old.note, data.categoryId);
+      similar = cat.similarTx(old, data.categoryId).map((t) => t.id);
     }
     // Tutar değiştiyse kategori payları yeni tutara oranlanır
     else if (old?.splits?.length && Math.abs(old.amount - amount) >= 0.01) {
@@ -761,7 +763,10 @@ txForm.addEventListener("submit", async (e) => {
       data.splits = parts;
     }
     p = fb.updateTransaction(uid, state.editingId, data);
-    toast("Güncellendi");
+    if (similar.length) {
+      p = Promise.all([p, fb.setCategoryMany(uid, similar, data.categoryId)]);
+      toast(`Güncellendi, aynı yerden ${similar.length} kayıt daha ${catById(data.categoryId).name} oldu`);
+    } else toast("Güncellendi");
   } else {
     p = fb.addTransaction(uid, { ...data, source: "manual" });
     if (data.note && !data.planned) cat.learnMerchant(data.note, data.categoryId); // elle girilenden de öğren

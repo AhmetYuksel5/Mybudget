@@ -71,3 +71,14 @@ test("fiş, daha önce içe aktarılmış banka hareketini bulur", () => {
   assert.equal(cat.findBankFor({ total: 122.5, date: "2026-12-10", store: "BİM" }).tx.id, "b1");
   assert.equal(cat.findBankFor({ total: 50, date: "2026-12-10", store: "BİM" }), null);
 });
+
+test("kategori değişince aynı işyerinin diğer kayıtları bulunur", () => {
+  state.allTx = [
+    { id: "a", type: "expense", amount: 10, date: "2026-12-01", note: "MIGROS 4512 KADIKOY", categoryId: "diger" },
+    { id: "b", type: "expense", amount: 20, date: "2026-12-03", note: "MIGROS 0099 ATASEHIR", categoryId: "diger" },
+    { id: "c", type: "expense", amount: 30, date: "2026-12-04", store: "Migros", note: "Migros fişi", categoryId: "diger", splits: [{ categoryId: "market", amount: 30 }] },
+    { id: "d", type: "expense", amount: 40, date: "2026-12-05", note: "SHELL", categoryId: "diger" },
+    { id: "e", type: "expense", amount: 50, date: "2026-12-06", note: "MIGROS", categoryId: "market" },
+  ];
+  assert.deepEqual(cat.similarTx(state.allTx[0], "market").map((t) => t.id), ["b"]);
+});
