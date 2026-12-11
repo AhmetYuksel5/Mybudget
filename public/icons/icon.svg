@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0f766e"/>
+  <path d="M256 92 92 216h44v196h96V316h48v96h96V216h44z" fill="#fff"/>
+  <circle cx="256" cy="246" r="46" fill="#f59e0b"/>
+  <text x="256" y="264" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="54" fill="#fff">₺</text>
+</svg>

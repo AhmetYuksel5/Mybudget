@@ -1,0 +1,112 @@
+rules_version = '2';
+
+// Her kullanıcının verisi yalnızca users/{uid}/... altında durur.
+// Bir kullanıcı SADECE kendi uid'sine ait belgeleri okuyup yazabilir.
+// Başka kullanıcının verisine erişim kuralsal olarak imkânsızdır.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function str(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    // Kullanıcı profili / ayarları
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['displayName', 'email', 'currency', 'members', 'rates', 'balanceCurrency',
+                                                'openingBalance', 'openingDate', 'createdAt', 'updatedAt'])
+        && (!('rates' in request.resource.data) || request.resource.data.rates is map)
+        && (!('openingBalance' in request.resource.data) || request.resource.data.openingBalance is number)
+        && (!('openingDate' in request.resource.data) || isDate(request.resource.data.openingDate))
+        && (!('currency' in request.resource.data) || str(request.resource.data.currency, 5))
+        && (!('members' in request.resource.data)
+            || (request.resource.data.members is list && request.resource.data.members.size() <= 20));
+
+      // Gelir / gider kayıtları
+      match /transactions/{txId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validTx(request.resource.data);
+      }
+
+      // Düzenli (her ay tekrarlanan) gelir / giderler
+      match /recurring/{rId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validRecurring(request.resource.data);
+      }
+
+      // Kategoriler (aylık bütçe limiti dahil)
+      match /categories/{catId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validCategory(request.resource.data);
+      }
+    }
+
+    function isDate(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isMonth(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function validTx(d) {
+      return d.keys().hasOnly(['type', 'amount', 'currency', 'categoryId', 'note', 'date', 'member', 'planned',
+                               'recurringId', 'occurrence', 'source', 'items', 'store', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['type', 'amount', 'categoryId', 'date'])
+        && d.type in ['income', 'expense']
+        && d.amount is number && d.amount > 0 && d.amount < 1000000000
+        && str(d.categoryId, 64)
+        && isDate(d.date)
+        && (!('currency' in d) || str(d.currency, 5))
+        && (!('note' in d) || str(d.note, 200))
+        && (!('member' in d) || str(d.member, 40))
+        && (!('planned' in d) || d.planned is bool)
+        && (!('recurringId' in d) || str(d.recurringId, 64))
+        && (!('occurrence' in d) || isMonth(d.occurrence))
+        && (!('source' in d) || d.source in ['manual', 'import', 'receipt'])
+        && (!('store' in d) || str(d.store, 100))
+        && (!('items' in d) || (d.items is list && d.items.size() <= 200));
+    }
+
+    function validRecurring(d) {
+      return d.keys().hasOnly(['name', 'type', 'amount', 'currency', 'categoryId', 'day', 'startMonth', 'endMonth',
+                               'member', 'skips', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['name', 'type', 'amount', 'categoryId', 'day', 'startMonth'])
+        && str(d.name, 100)
+        && d.type in ['income', 'expense']
+        && d.amount is number && d.amount > 0 && d.amount < 1000000000
+        && str(d.categoryId, 64)
+        && d.day is int && d.day >= 1 && d.day <= 31
+        && isMonth(d.startMonth)
+        && (!('endMonth' in d) || d.endMonth == null || isMonth(d.endMonth))
+        && (!('currency' in d) || str(d.currency, 5))
+        && (!('member' in d) || str(d.member, 40))
+        && (!('skips' in d) || (d.skips is list && d.skips.size() <= 240));
+    }
+
+    function validCategory(d) {
+      return d.keys().hasOnly(['name', 'type', 'color', 'icon', 'budget', 'order', 'createdAt'])
+        && d.keys().hasAll(['name', 'type'])
+        && str(d.name, 40) && d.name.size() > 0
+        && d.type in ['income', 'expense']
+        && (!('color' in d) || str(d.color, 9))
+        && (!('icon' in d) || str(d.icon, 8))
+        && (!('budget' in d) || (d.budget is number && d.budget >= 0))
+        && (!('order' in d) || d.order is number);
+    }
+
+    // Bunun dışındaki her şey kapalı.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

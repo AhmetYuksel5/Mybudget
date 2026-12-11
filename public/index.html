@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Aile Bütçem</title>
+  <meta name="description" content="Kişisel ve aile bütçesi takibi" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Bütçem" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <!-- Yükleniyor -->
+  <div id="splash" class="splash"><div class="spinner"></div></div>
+
+  <!-- Giriş ekranı -->
+  <section id="auth-screen" class="auth" hidden>
+    <div class="auth-card">
+      <img src="/icons/icon.svg" alt="" class="auth-logo" width="64" height="64" />
+      <h1>Aile Bütçem</h1>
+      <p class="muted">Gelir ve giderlerini takip et. Verilerin yalnızca sana aittir.</p>
+
+      <button id="google-btn" class="btn btn-google" type="button">
+        <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+        Google ile devam et
+      </button>
+
+      <div class="divider"><span>veya</span></div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-auth-tab="login" type="button">Giriş yap</button>
+        <button class="tab" data-auth-tab="register" type="button">Kayıt ol</button>
+      </div>
+
+      <form id="auth-form" novalidate>
+        <label class="field" id="name-field" hidden>
+          <span>Ad Soyad</span>
+          <input name="name" autocomplete="name" maxlength="60" />
+        </label>
+        <label class="field">
+          <span>E-posta</span>
+          <input name="email" type="email" autocomplete="email" required />
+        </label>
+        <label class="field">
+          <span>Şifre</span>
+          <input name="password" type="password" autocomplete="current-password" minlength="6" required />
+        </label>
+        <p id="auth-error" class="error" role="alert"></p>
+        <button class="btn btn-primary" type="submit" id="auth-submit">Giriş yap</button>
+        <button class="link" type="button" id="forgot-btn">Şifremi unuttum</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Uygulama -->
+  <section id="app-screen" class="app" hidden>
+    <header class="topbar">
+      <button class="icon-btn" id="prev-month" aria-label="Önceki ay">‹</button>
+      <h2 id="month-label">—</h2>
+      <button class="icon-btn" id="next-month" aria-label="Sonraki ay">›</button>
+    </header>
+
+    <main>
+      <!-- Özet -->
+      <div class="view" data-view="dashboard">
+        <div class="cards">
+          <div class="card stat income"><span>Gelir</span><strong id="sum-income">0</strong></div>
+          <div class="card stat expense"><span>Gider</span><strong id="sum-expense">0</strong></div>
+          <div class="card stat balance"><span>Kalan</span><strong id="sum-balance">0</strong></div>
+        </div>
+
+        <div class="card">
+          <h3>Kategoriye göre giderler</h3>
+          <div id="cat-breakdown" class="breakdown"></div>
+        </div>
+
+        <div class="card" id="member-card" hidden>
+          <h3>Kişiye göre giderler</h3>
+          <div id="member-breakdown" class="breakdown"></div>
+        </div>
+
+        <div class="card">
+          <h3>Son işlemler</h3>
+          <ul id="recent-list" class="tx-list"></ul>
+        </div>
+      </div>
+
+      <!-- Hareket dökümü (geçmiş + planlanan, yürüyen bakiye) -->
+      <div class="view" data-view="ledger" hidden>
+        <div class="cards" id="ledger-summary"></div>
+        <div class="card ledger-card">
+          <div class="ledger-tools">
+            <label>Göster
+              <select id="ledger-range">
+                <option value="1">Bu ay</option>
+                <option value="3" selected>3 ay</option>
+                <option value="6">6 ay</option>
+                <option value="12">12 ay</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" id="ledger-empty-days" /> Boş günleri göster</label>
+          </div>
+          <div class="table-wrap">
+            <table class="ledger" id="ledger-table"></table>
+          </div>
+          <p class="muted small">İtalik satırlar <b>planlanan</b> hareketlerdir. Bakiye; açılış bakiyesi + tüm gerçekleşen ve planlanan hareketlerle hesaplanır.
+            Açılış bakiyesini ve döviz kurlarını <b>Ayarlar</b>'dan girebilirsin.</p>
+        </div>
+        <div class="card">
+          <h3>Düzenli gelir ve giderler</h3>
+          <p class="muted small">Maaş, kira, kredi taksidi gibi her ay tekrarlananlar. Yeni eklemek için + ile işlem eklerken "Her ay tekrarla"yı işaretle.</p>
+          <ul id="recurring-list" class="tx-list"></ul>
+        </div>
+      </div>
+
+      <!-- İşlemler -->
+      <div class="view" data-view="transactions" hidden>
+        <div class="filters">
+          <input id="search" type="search" placeholder="Ara (not, kategori, kişi)" />
+          <select id="type-filter">
+            <option value="">Tümü</option>
+            <option value="expense">Giderler</option>
+            <option value="income">Gelirler</option>
+          </select>
+        </div>
+        <div class="actions-row">
+          <button class="btn" id="import-btn" type="button">📄 Ekstre yükle</button>
+          <button class="btn" id="receipt-btn" type="button">🧾 Fiş tara</button>
+        </div>
+        <ul id="tx-list" class="tx-list card"></ul>
+      </div>
+
+      <!-- Bütçe -->
+      <div class="view" data-view="budget" hidden>
+        <div class="card">
+          <h3>Aylık bütçe limitleri</h3>
+          <p class="muted small">Her gider kategorisi için aylık limit belirle. 0 = limit yok.</p>
+          <div id="budget-list"></div>
+        </div>
+        <div class="card">
+          <h3>Kategoriler</h3>
+          <div id="cat-list"></div>
+          <form id="cat-form" class="inline-form">
+            <input name="icon" maxlength="4" placeholder="🙂" class="icon-input" aria-label="Simge" />
+            <input name="name" maxlength="40" placeholder="Yeni kategori" required aria-label="Kategori adı" />
+            <select name="type" aria-label="Tür">
+              <option value="expense">Gider</option>
+              <option value="income">Gelir</option>
+            </select>
+            <button class="btn btn-primary btn-sm" type="submit">Ekle</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Ayarlar -->
+      <div class="view" data-view="settings" hidden>
+        <div class="card">
+          <h3>Hesap</h3>
+          <p id="account-info" class="muted"></p>
+          <button class="btn" id="logout-btn" type="button">Çıkış yap</button>
+        </div>
+        <div class="card">
+          <h3>Aile üyeleri</h3>
+          <p class="muted small">Harcamayı kimin yaptığını işaretlemek için. (Bu kişiler senin hesabının içinde bir etikettir.)</p>
+          <div id="member-list" class="chips"></div>
+          <form id="member-form" class="inline-form">
+            <input name="name" maxlength="40" placeholder="Örn. Eşim, Oğlum" required aria-label="Üye adı" />
+            <button class="btn btn-primary btn-sm" type="submit">Ekle</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Para birimi ve kurlar</h3>
+          <label class="field"><span>Ana para birimi (özet ve bakiye bu birimle gösterilir)</span>
+            <select id="currency">
+              <option value="TRY">₺ Türk Lirası</option>
+              <option value="USD">$ ABD Doları</option>
+              <option value="EUR">€ Euro</option>
+              <option value="GBP">£ Sterlin</option>
+            </select>
+          </label>
+          <div class="rates">
+            <label class="field"><span>1 $ = ₺</span><input id="rate-USD" inputmode="decimal" /></label>
+            <label class="field"><span>1 € = ₺</span><input id="rate-EUR" inputmode="decimal" /></label>
+            <label class="field"><span>1 £ = ₺</span><input id="rate-GBP" inputmode="decimal" /></label>
+          </div>
+          <button class="btn btn-sm" id="fetch-rates" type="button">Güncel kurları getir</button>
+        </div>
+        <div class="card">
+          <h3>Açılış bakiyesi</h3>
+          <p class="muted small">Hareket dökümündeki bakiyenin başlangıcı: bu tarihteki toplam paran (tüm hesaplar, ana para biriminde).</p>
+          <div class="rates">
+            <label class="field"><span>Tutar</span><input id="opening-balance" inputmode="decimal" placeholder="0" /></label>
+            <label class="field"><span>Tarih</span><input id="opening-date" type="date" /></label>
+          </div>
+          <button class="btn btn-primary btn-sm" id="save-opening" type="button">Kaydet</button>
+        </div>
+        <div class="card">
+          <h3>Veriler</h3>
+          <button class="btn" id="export-btn" type="button">Tüm işlemleri CSV olarak indir</button>
+        </div>
+        <div class="card" id="install-card" hidden>
+          <h3>Uygulamayı yükle</h3>
+          <p class="muted small">Ana ekrana ekleyerek uygulama gibi kullan.</p>
+          <button class="btn btn-primary" id="install-btn" type="button">Ana ekrana ekle</button>
+        </div>
+      </div>
+    </main>
+
+    <button class="fab" id="add-btn" aria-label="Yeni işlem">+</button>
+
+    <nav class="bottom-nav">
+      <button data-nav="dashboard" class="active"><span>📊</span>Özet</button>
+      <button data-nav="ledger"><span>📒</span>Döküm</button>
+      <button data-nav="transactions"><span>📋</span>İşlemler</button>
+      <button data-nav="budget"><span>🎯</span>Bütçe</button>
+      <button data-nav="settings"><span>⚙️</span>Ayarlar</button>
+    </nav>
+  </section>
+
+  <!-- İşlem ekle/düzenle -->
+  <dialog id="tx-dialog">
+    <form id="tx-form" method="dialog">
+      <h3 id="tx-title">Yeni işlem</h3>
+      <div class="segmented">
+        <label><input type="radio" name="type" value="expense" checked /><span>Gider</span></label>
+        <label><input type="radio" name="type" value="income" /><span>Gelir</span></label>
+      </div>
+      <div class="row2">
+        <label class="field grow"><span>Tutar</span>
+          <input name="amount" inputmode="decimal" placeholder="0,00" required autocomplete="off" />
+        </label>
+        <label class="field"><span>Birim</span>
+          <select name="currency"><option>TRY</option><option>USD</option><option>EUR</option><option>GBP</option></select>
+        </label>
+      </div>
+      <label class="field"><span>Kategori</span><select name="categoryId" required></select></label>
+      <label class="field"><span>Tarih</span><input name="date" type="date" required /></label>
+      <label class="field" id="tx-member-field"><span>Kim?</span><select name="member"></select></label>
+      <label class="field"><span>Açıklama / not</span><input name="note" maxlength="200" /></label>
+      <label class="check" id="planned-field"><input type="checkbox" name="planned" /> Planlanan (henüz gerçekleşmedi)</label>
+      <div id="repeat-field">
+        <label class="check"><input type="checkbox" name="repeat" /> Her ay tekrarla (maaş, kira, taksit…)</label>
+        <label class="field" id="end-month-field" hidden><span>Son ay (boş = süresiz)</span><input name="endMonth" type="month" /></label>
+      </div>
+      <div id="tx-items" class="items" hidden></div>
+      <p class="error" id="tx-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-danger" id="tx-delete" hidden>Sil</button>
+        <button type="button" class="btn" id="tx-skip" hidden>Bu ayı atla</button>
+        <button type="button" class="btn btn-danger" id="tx-stop" hidden>Tekrarı sil</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="tx-cancel">Vazgeç</button>
+        <button type="submit" class="btn btn-primary" value="save">Kaydet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Ekstre içe aktarma -->
+  <dialog id="import-dialog" class="wide">
+    <form method="dialog" id="import-form">
+      <h3>Ekstre yükle</h3>
+      <p class="muted small">Bankanın verdiği <b>Excel / CSV</b> dosyasını ya da <b>PDF / fotoğraf</b> ekstreyi seç.
+        Excel/CSV telefonda okunur; PDF/fotoğraf yapay zekâ ile okunur.</p>
+      <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,image/*" />
+      <div id="import-mapping" hidden>
+        <div class="rates">
+          <label class="field"><span>Tarih sütunu</span><select id="map-date"></select></label>
+          <label class="field"><span>Açıklama sütunu</span><select id="map-desc"></select></label>
+          <label class="field"><span>Tutar sütunu</span><select id="map-amount"></select></label>
+          <label class="field"><span>Alacak sütunu (varsa)</span><select id="map-credit"></select></label>
+        </div>
+        <label class="field"><span>Tutarın işareti</span>
+          <select id="map-sign">
+            <option value="card">Pozitif = harcama (kredi kartı ekstresi)</option>
+            <option value="bank">Negatif = harcama (banka hesap dökümü)</option>
+          </select>
+        </label>
+      </div>
+      <div class="rates">
+        <label class="field"><span>Kim?</span><select id="import-member"></select></label>
+        <label class="field"><span>Birim</span><select id="import-currency"><option>TRY</option><option>USD</option><option>EUR</option></select></label>
+      </div>
+      <p id="import-status" class="muted small"></p>
+      <div class="table-wrap"><table class="ledger" id="import-preview"></table></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="import-cancel">Vazgeç</button>
+        <button type="button" class="btn btn-primary" id="import-save" disabled>İçe aktar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Fiş tarama -->
+  <dialog id="receipt-dialog" class="wide">
+    <form method="dialog">
+      <h3>Fiş tara</h3>
+      <p class="muted small">Fişin fotoğrafını çek ya da seç. Ürünler ve toplam otomatik okunur, kontrol edip kaydedersin.</p>
+      <input type="file" id="receipt-file" accept="image/*,.pdf" capture="environment" />
+      <p id="receipt-status" class="muted small"></p>
+      <div id="receipt-result"></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="receipt-cancel">Vazgeç</button>
+        <button type="button" class="btn btn-primary" id="receipt-save" disabled>Kaydet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

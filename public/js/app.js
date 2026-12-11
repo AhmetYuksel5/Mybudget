@@ -1,0 +1,737 @@
+// Aile Bütçem — ana uygulama mantığı
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+let fb;
+try {
+  fb = await import("./firebase.js");
+} catch (e) {
+  console.error(e);
+  $("#splash").innerHTML = `<div class="splash-error"><h2>Bağlantı kurulamadı</h2><p>${esc(e.message)}</p></div>`;
+  throw e;
+}
+
+// ---------- Durum ----------
+const state = {
+  user: null,
+  profile: { currency: "TRY", members: [] },
+  categories: [],
+  allTx: [], // tüm işlemler (gerçekleşen + planlanan)
+  transactions: [], // seçili aydaki işlemler
+  recurring: [],
+  month: monthKey(new Date()), // "YYYY-MM"
+  view: "dashboard",
+  editingId: null,
+};
+let unsub = [];
+
+// ---------- Yardımcılar ----------
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function monthKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function todayStr() {
+  const d = new Date();
+  return `${monthKey(d)}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function shiftMonth(key, delta) {
+  const [y, m] = key.split("-").map(Number);
+  return monthKey(new Date(y, m - 1 + delta, 1));
+}
+const mainCur = () => state.profile.currency || "TRY";
+function money(n, cur = mainCur(), digits) {
+  const o = { style: "currency", currency: cur };
+  if (digits !== undefined) { o.minimumFractionDigits = digits; o.maximumFractionDigits = digits; }
+  return new Intl.NumberFormat("tr-TR", o).format(n || 0);
+}
+const num = (n) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+/** 1 birim döviz kaç TL? */
+function rateOf(cur) {
+  if (!cur || cur === "TRY") return 1;
+  return Number(state.profile.rates?.[cur]) || 0;
+}
+/** Tutarı ana para birimine çevirir. Kur girilmemişse 0 döner (uyarı gösterilir). */
+function conv(amount, cur = "TRY") {
+  if ((cur || "TRY") === mainCur()) return amount;
+  const tl = amount * rateOf(cur);
+  const r = rateOf(mainCur());
+  return r ? tl / r : 0;
+}
+const signed = (t) => (t.type === "income" ? 1 : -1) * conv(t.amount, t.currency);
+const daysIn = (month) => { const [y, m] = month.split("-").map(Number); return new Date(y, m, 0).getDate(); };
+function parseAmount(v) {
+  // "1.234,56" veya "1234.56" ya da "1234,5" kabul et
+  let s = String(v).trim().replace(/[\s₺$€£]|TL/gi, "");
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ""); // "50.000" = elli bin
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+}
+function fmtDate(s) {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+}
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 2500);
+}
+const catById = (id) => state.categories.find((c) => c.id === id) || { name: "Silinmiş kategori", icon: "❔", color: "#94a3b8" };
+
+const AUTH_ERRORS = {
+  "auth/invalid-email": "Geçersiz e-posta adresi.",
+  "auth/missing-password": "Şifre gerekli.",
+  "auth/weak-password": "Şifre en az 6 karakter olmalı.",
+  "auth/email-already-in-use": "Bu e-posta ile zaten bir hesap var. Giriş yapmayı dene.",
+  "auth/invalid-credential": "E-posta veya şifre hatalı.",
+  "auth/wrong-password": "E-posta veya şifre hatalı.",
+  "auth/user-not-found": "Bu e-posta ile kayıtlı kullanıcı yok.",
+  "auth/too-many-requests": "Çok fazla deneme yapıldı. Biraz sonra tekrar dene.",
+  "auth/popup-closed-by-user": "Google penceresi kapatıldı.",
+  "auth/network-request-failed": "İnternet bağlantısı yok.",
+  "auth/unauthorized-domain": "Bu alan adı Firebase'de yetkili değil (Authentication > Settings > Authorized domains).",
+  "auth/operation-not-allowed": "Bu giriş yöntemi Firebase Console'da etkin değil.",
+};
+const authMsg = (e) => AUTH_ERRORS[e?.code] || e?.message || "Bir hata oluştu.";
+
+// ---------- Giriş ekranı ----------
+let authMode = "login";
+$$("[data-auth-tab]").forEach((b) =>
+  b.addEventListener("click", () => {
+    authMode = b.dataset.authTab;
+    $$("[data-auth-tab]").forEach((x) => x.classList.toggle("active", x === b));
+    $("#name-field").hidden = authMode !== "register";
+    $("#auth-submit").textContent = authMode === "register" ? "Kayıt ol" : "Giriş yap";
+    $("#auth-form").password.autocomplete = authMode === "register" ? "new-password" : "current-password";
+    $("#auth-error").textContent = "";
+  }));
+
+$("#auth-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const btn = $("#auth-submit");
+  $("#auth-error").textContent = "";
+  btn.disabled = true;
+  try {
+    if (authMode === "register") await fb.registerWithEmail(f.elements.name.value.trim(), f.email.value.trim(), f.password.value);
+    else await fb.loginWithEmail(f.email.value.trim(), f.password.value);
+  } catch (err) {
+    $("#auth-error").textContent = authMsg(err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#google-btn").addEventListener("click", async () => {
+  $("#auth-error").textContent = "";
+  try {
+    await fb.loginWithGoogle();
+  } catch (err) {
+    $("#auth-error").textContent = authMsg(err);
+  }
+});
+
+$("#forgot-btn").addEventListener("click", async () => {
+  const email = $("#auth-form").email.value.trim();
+  if (!email) {
+    $("#auth-error").textContent = "Önce e-posta adresini yaz.";
+    return;
+  }
+  try {
+    await fb.resetPassword(email);
+    toast("Şifre sıfırlama bağlantısı e-postana gönderildi.");
+  } catch (err) {
+    $("#auth-error").textContent = authMsg(err);
+  }
+});
+
+// ---------- Oturum ----------
+fb.watchAuth(async (user) => {
+  unsub.forEach((u) => u());
+  unsub = [];
+  state.user = user;
+  $("#splash").hidden = true;
+
+  if (!user) {
+    $("#auth-screen").hidden = false;
+    $("#app-screen").hidden = true;
+    return;
+  }
+  $("#auth-screen").hidden = true;
+  $("#app-screen").hidden = false;
+  $("#account-info").textContent = `${user.displayName || ""} ${user.email ? `(${user.email})` : ""}`.trim();
+
+  try {
+    await fb.ensureUserSetup(user);
+  } catch (e) {
+    console.error(e);
+    toast("Hesap hazırlanamadı: " + (e.code || e.message));
+  }
+  unsub.push(fb.watchProfile(user.uid, (p) => {
+    state.profile = { currency: "TRY", members: [], rates: {}, ...p };
+    fillSettings();
+    render();
+  }));
+  unsub.push(fb.watchCategories(user.uid, (cats) => {
+    state.categories = cats;
+    render();
+  }));
+  unsub.push(fb.watchRecurring(user.uid, (r) => {
+    state.recurring = r;
+    render();
+  }));
+  unsub.push(fb.watchAllTransactions(user.uid, (txs) => {
+    state.allTx = txs;
+    render();
+  }));
+  subscribeMonth();
+});
+
+function subscribeMonth() {
+  render();
+  const [y, m] = state.month.split("-").map(Number);
+  $("#month-label").textContent = new Date(y, m - 1, 1).toLocaleDateString("tr-TR", { month: "long", year: "numeric" });
+}
+
+$("#prev-month").addEventListener("click", () => { state.month = shiftMonth(state.month, -1); subscribeMonth(); });
+$("#next-month").addEventListener("click", () => { state.month = shiftMonth(state.month, 1); subscribeMonth(); });
+$("#logout-btn").addEventListener("click", () => fb.logout());
+
+// ---------- Gezinme ----------
+$$("[data-nav]").forEach((b) => b.addEventListener("click", () => {
+  state.view = b.dataset.nav;
+  $$("[data-nav]").forEach((x) => x.classList.toggle("active", x === b));
+  $$(".view").forEach((v) => (v.hidden = v.dataset.view !== state.view));
+  window.scrollTo(0, 0);
+}));
+
+// ---------- Çizim ----------
+function render() {
+  if (!state.user) return;
+  // Bu ayın listesi: en yeni üstte
+  state.transactions = state.allTx.filter((t) => t.date.startsWith(state.month)).sort((a, b) => b.date.localeCompare(a.date));
+  const txs = state.transactions.filter((t) => !t.planned); // özet = gerçekleşenler
+  const income = txs.filter((t) => t.type === "income").reduce((a, t) => a + conv(t.amount, t.currency), 0);
+  const expense = txs.filter((t) => t.type === "expense").reduce((a, t) => a + conv(t.amount, t.currency), 0);
+  $("#sum-income").textContent = money(income);
+  $("#sum-expense").textContent = money(expense);
+  $("#sum-balance").textContent = money(income - expense);
+  $("#sum-balance").classList.toggle("neg", income - expense < 0);
+
+  renderBreakdown(expense);
+  renderMembers(expense);
+  $("#recent-list").innerHTML = state.transactions.filter((t) => !t.planned).slice(0, 5).map(txItem).join("") || emptyLi("Bu ay henüz işlem yok. + ile ekle.");
+  renderTxList();
+  renderBudget();
+  renderCategories();
+  renderMemberChips();
+  renderLedger();
+  renderRecurring();
+}
+
+const emptyLi = (msg) => `<li class="empty">${esc(msg)}</li>`;
+
+function txItem(t) {
+  const c = catById(t.categoryId);
+  const sign = t.type === "income" ? "+" : "−";
+  return `<li class="tx" data-id="${esc(t.id)}">
+    <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
+    <span class="tx-main"><strong>${esc(t.store || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${t.source === "import" ? '<span class="tag">ekstre</span>' : ""}</strong>
+      <small>${esc(fmtDate(t.date))}${t.member ? " · " + esc(t.member) : ""}${t.note ? " · " + esc(t.note) : ""}</small></span>
+    <span class="tx-amt ${t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
+  </li>`;
+}
+
+function bar(label, icon, color, value, total, extra = "") {
+  const pct = total > 0 ? Math.min(100, (value / total) * 100) : 0;
+  return `<div class="bar-row">
+    <div class="bar-head"><span>${esc(icon || "")} ${esc(label)}</span><span>${esc(money(value))}${extra}</span></div>
+    <div class="bar"><div style="width:${pct.toFixed(1)}%;background:${esc(color)}"></div></div>
+  </div>`;
+}
+
+function renderBreakdown(total) {
+  const by = {};
+  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) => (by[t.categoryId] = (by[t.categoryId] || 0) + conv(t.amount, t.currency)));
+  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  $("#cat-breakdown").innerHTML = rows.length
+    ? rows.map(([id, v]) => {
+        const c = catById(id);
+        return bar(c.name, c.icon, c.color, v, total, ` <small class="muted">%${Math.round((v / total) * 100)}</small>`);
+      }).join("")
+    : `<p class="muted small">Bu ay gider yok.</p>`;
+}
+
+function renderMembers(total) {
+  const by = {};
+  state.transactions.filter((t) => t.type === "expense" && t.member && !t.planned).forEach((t) => (by[t.member] = (by[t.member] || 0) + conv(t.amount, t.currency)));
+  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  $("#member-card").hidden = rows.length === 0;
+  $("#member-breakdown").innerHTML = rows.map(([m, v]) => bar(m, "👤", "#0f766e", v, total)).join("");
+}
+
+function renderTxList() {
+  const q = $("#search").value.trim().toLocaleLowerCase("tr");
+  const type = $("#type-filter").value;
+  const list = state.transactions.filter((t) => {
+    if (type && t.type !== type) return false;
+    if (!q) return true;
+    const hay = `${catById(t.categoryId).name} ${t.note || ""} ${t.member || ""}`.toLocaleLowerCase("tr");
+    return hay.includes(q);
+  });
+  $("#tx-list").innerHTML = list.map(txItem).join("") || emptyLi("Kayıt bulunamadı.");
+}
+$("#search").addEventListener("input", renderTxList);
+$("#type-filter").addEventListener("change", renderTxList);
+
+function renderBudget() {
+  const spent = {};
+  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) => (spent[t.categoryId] = (spent[t.categoryId] || 0) + conv(t.amount, t.currency)));
+  const cats = state.categories.filter((c) => c.type === "expense");
+  $("#budget-list").innerHTML = cats.map((c) => {
+    const s = spent[c.id] || 0;
+    const b = c.budget || 0;
+    const pct = b > 0 ? (s / b) * 100 : 0;
+    const color = b === 0 ? c.color : pct >= 100 ? "#dc2626" : pct >= 80 ? "#f59e0b" : "#16a34a";
+    return `<div class="budget-row">
+      <div class="bar-head">
+        <span>${esc(c.icon || "")} ${esc(c.name)}</span>
+        <span class="budget-input">${esc(money(s))} /
+          <input type="text" inputmode="decimal" data-budget="${esc(c.id)}" value="${b || ""}" placeholder="limit" aria-label="${esc(c.name)} limiti" /></span>
+      </div>
+      <div class="bar"><div style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div>
+      ${b > 0 && s > b ? `<small class="error">Limit ${esc(money(s - b))} aşıldı</small>` : ""}
+    </div>`;
+  }).join("");
+}
+
+$("#budget-list").addEventListener("change", async (e) => {
+  const id = e.target.dataset.budget;
+  if (!id) return;
+  const v = e.target.value.trim() === "" ? 0 : parseAmount(e.target.value);
+  if (!(v >= 0)) return toast("Geçersiz tutar");
+  await fb.updateCategory(state.user.uid, id, { budget: v });
+  toast("Limit kaydedildi");
+});
+
+function renderCategories() {
+  const group = (type, title) => {
+    const cats = state.categories.filter((c) => c.type === type);
+    return `<h4>${title}</h4><div class="chips">${cats.map((c) =>
+      `<span class="chip" style="border-color:${esc(c.color)}">${esc(c.icon || "")} ${esc(c.name)}
+        <button data-del-cat="${esc(c.id)}" aria-label="${esc(c.name)} sil">×</button></span>`).join("")}</div>`;
+  };
+  $("#cat-list").innerHTML = group("expense", "Gider") + group("income", "Gelir");
+}
+
+$("#cat-list").addEventListener("click", async (e) => {
+  const id = e.target.dataset.delCat;
+  if (!id) return;
+  const c = catById(id);
+  if (!confirm(`"${c.name}" kategorisi silinsin mi? (Mevcut işlemler silinmez)`)) return;
+  await fb.deleteCategory(state.user.uid, id);
+});
+
+const PALETTE = ["#22c55e", "#f59e0b", "#6366f1", "#0ea5e9", "#ef4444", "#14b8a6", "#8b5cf6", "#ec4899", "#f97316", "#64748b"];
+$("#cat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const name = f.elements.name.value.trim();
+  if (!name) return;
+  const order = Math.max(0, ...state.categories.map((c) => c.order || 0)) + 1;
+  await fb.addCategory(state.user.uid, {
+    name, type: f.type.value, icon: f.icon.value.trim() || "•",
+    color: PALETTE[order % PALETTE.length], budget: 0, order,
+  });
+  f.reset();
+  toast("Kategori eklendi");
+});
+
+function renderMemberChips() {
+  const members = state.profile.members || [];
+  $("#member-list").innerHTML = members.map((m) =>
+    `<span class="chip">👤 ${esc(m)} <button data-del-member="${esc(m)}" aria-label="${esc(m)} sil">×</button></span>`).join("")
+    || `<p class="muted small">Henüz üye yok.</p>`;
+}
+
+$("#member-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = e.target.elements.name.value.trim();
+  const members = state.profile.members || [];
+  if (!name || members.includes(name)) return;
+  await fb.saveProfile(state.user.uid, { members: [...members, name] });
+  e.target.reset();
+});
+$("#member-list").addEventListener("click", async (e) => {
+  const m = e.target.dataset.delMember;
+  if (!m) return;
+  await fb.saveProfile(state.user.uid, { members: (state.profile.members || []).filter((x) => x !== m) });
+});
+
+// ---------- Ayarlar: para birimi, kur, açılış bakiyesi ----------
+function fillSettings() {
+  const p = state.profile;
+  $("#currency").value = p.currency || "TRY";
+  ["USD", "EUR", "GBP"].forEach((c) => {
+    const el = $(`#rate-${c}`);
+    if (document.activeElement !== el) el.value = p.rates?.[c] ? String(p.rates[c]).replace(".", ",") : "";
+  });
+  // Yalnızca kayıtlı değer değiştiyse alanları güncelle (yazılmakta olanı silme)
+  const key = `${p.openingBalance}|${p.openingDate}`;
+  if (fillSettings.lastOpening !== key) {
+    fillSettings.lastOpening = key;
+    $("#opening-balance").value = p.openingBalance ? String(p.openingBalance).replace(".", ",") : "";
+    $("#opening-date").value = p.openingDate || "";
+  }
+}
+$("#currency").addEventListener("change", (e) => fb.saveProfile(state.user.uid, { currency: e.target.value }));
+["USD", "EUR", "GBP"].forEach((c) => $(`#rate-${c}`).addEventListener("change", (e) => {
+  const v = parseAmount(e.target.value);
+  const rates = { ...(state.profile.rates || {}) };
+  if (v > 0) rates[c] = v; else delete rates[c];
+  fb.saveProfile(state.user.uid, { rates }).then(() => toast("Kur kaydedildi"));
+}));
+$("#fetch-rates").addEventListener("click", async () => {
+  try {
+    const r = await (await fetch("https://open.er-api.com/v6/latest/TRY")).json();
+    const rates = {};
+    ["USD", "EUR", "GBP"].forEach((c) => { if (r.rates?.[c]) rates[c] = Math.round((1 / r.rates[c]) * 10000) / 10000; });
+    await fb.saveProfile(state.user.uid, { rates });
+    toast("Kurlar güncellendi");
+  } catch {
+    toast("Kurlar alınamadı, elle gir.");
+  }
+});
+$("#save-opening").addEventListener("click", async () => {
+  const raw = $("#opening-balance").value.trim();
+  const v = raw === "" ? 0 : parseAmount(raw);
+  if (!Number.isFinite(v)) return toast("Geçersiz tutar");
+  const date = $("#opening-date").value || todayStr();
+  await fb.saveProfile(state.user.uid, { openingBalance: v, openingDate: date });
+  toast("Açılış bakiyesi kaydedildi");
+});
+
+// ---------- Hareket dökümü (Excel tarzı, yürüyen bakiye) ----------
+/** Belirli ay aralığı için tüm hareketleri (gerçek + düzenli ödemelerden üretilen sanal) döndürür. */
+function buildEvents(untilMonth) {
+  const events = state.allTx.map((t) => ({ ...t, kind: "tx" }));
+  const cur = monthKey(new Date());
+  for (const r of state.recurring) {
+    // Sanal satırlar yalnızca bu aydan itibaren üretilir; geçmiş aylar gerçek kayıtlardan gelir.
+    let m = r.startMonth > cur ? r.startMonth : cur;
+    while (m <= untilMonth && (!r.endMonth || m <= r.endMonth)) {
+      const done = state.allTx.some((t) => t.recurringId === r.id && t.occurrence === m);
+      if (!done && !(r.skips || []).includes(m)) {
+        const day = String(Math.min(r.day, daysIn(m))).padStart(2, "0");
+        events.push({
+          kind: "virtual", id: `${r.id}:${m}`, recurringId: r.id, occurrence: m, date: `${m}-${day}`,
+          type: r.type, amount: r.amount, currency: r.currency || "TRY", categoryId: r.categoryId,
+          note: r.name, member: r.member || "", planned: true,
+        });
+      }
+      m = shiftMonth(m, 1);
+    }
+  }
+  // Aynı gün: önce gerçekleşenler, sonra planlananlar; gelir önce
+  return events.sort((a, b) => a.date.localeCompare(b.date)
+    || (a.planned === b.planned ? 0 : a.planned ? 1 : -1)
+    || (a.type === b.type ? 0 : a.type === "income" ? -1 : 1));
+}
+
+function renderLedger() {
+  const months = Number($("#ledger-range").value) || 3;
+  const from = state.month;
+  const to = shiftMonth(from, months - 1);
+  const start = `${from}-01`;
+  const end = `${to}-31`;
+  const today = todayStr();
+  const openDate = state.profile.openingDate || "0000-00-00";
+  const events = buildEvents(to).filter((e) => e.date >= openDate);
+
+  let bal = Number(state.profile.openingBalance) || 0;
+  let missingRate = false;
+  const rows = [];
+  for (const e of events) {
+    if (e.date > end) break;
+    if (e.currency && e.currency !== "TRY" && !rateOf(e.currency)) missingRate = true;
+    bal += signed(e);
+    e.balance = bal;
+    if (e.date >= start) rows.push(e);
+  }
+  const startBal = rows.length ? rows[0].balance - signed(rows[0]) : bal;
+
+  // Kullanılan döviz sütunları
+  const curs = [...new Set(rows.map((r) => r.currency || "TRY").filter((c) => c !== "TRY"))];
+  const sym = { USD: "$", EUR: "€", GBP: "£" };
+  const head = `<tr><th>Gün</th><th>Açıklama</th><th class="num">Gider ₺</th><th class="num">Gelir ₺</th>${
+    curs.map((c) => `<th class="num">Gelir ${sym[c] || c}</th><th class="num">Gider ${sym[c] || c}</th>`).join("")
+  }<th class="num">Bakiye ${esc(sym[mainCur()] || "₺")}</th></tr>`;
+  const ncol = 5 + curs.length * 2;
+
+  let html = head;
+  let lastMonth = "";
+  let todayShown = today < start || today > end;
+  const showEmpty = $("#ledger-empty-days").checked;
+  let runBal = startBal;
+  const pushToday = () => { html += `<tr class="today-row"><td colspan="${ncol}">▼ Bugün (${esc(fmtDate(today))}) — bakiye ${esc(money(runBal))}</td></tr>`; todayShown = true; };
+  const emptyRow = (d) => `<tr><td>${d}</td><td class="desc"></td>${"<td></td>".repeat(2 + curs.length * 2)}<td class="num bal ${runBal < 0 ? "neg" : ""}">${esc(money(runBal, mainCur(), 0))}</td></tr>`;
+
+  const rowsByMonth = {};
+  rows.forEach((r) => (rowsByMonth[r.date.slice(0, 7)] ||= []).push(r));
+  for (let m = from; m <= to; m = shiftMonth(m, 1)) {
+    const [y, mm] = m.split("-").map(Number);
+    html += `<tr class="month-row"><td colspan="${ncol}">${esc(new Date(y, mm - 1, 1).toLocaleDateString("tr-TR", { month: "long", year: "numeric" }))}</td></tr>`;
+    const list = rowsByMonth[m] || [];
+    let i = 0;
+    for (let d = 1; d <= daysIn(m); d++) {
+      const ds = `${m}-${String(d).padStart(2, "0")}`;
+      if (!todayShown && ds > today) pushToday();
+      let any = false;
+      while (i < list.length && list[i].date === ds) {
+        const e = list[i++];
+        any = true;
+        runBal = e.balance;
+        const cur = e.currency || "TRY";
+        const a = num(e.amount);
+        const cell = (c, type) => (cur === c && e.type === type ? `<td class="num ${type === "income" ? "in" : "out"}">${a}</td>` : "<td></td>");
+        const c = catById(e.categoryId);
+        const desc = e.note || e.store || c.name;
+        html += `<tr class="clickable ${e.planned ? "planned" : ""}" data-ledger="${esc(e.id)}" data-kind="${e.kind}">
+          <td>${d}</td>
+          <td class="desc">${esc(desc)}${e.member ? ` <span class="tag">${esc(e.member)}</span>` : ""}${e.kind === "virtual" ? '<span class="tag">↻ düzenli</span>' : e.planned ? '<span class="tag">plan</span>' : ""}</td>
+          ${cell("TRY", "expense")}${cell("TRY", "income")}
+          ${curs.map((x) => cell(x, "income") + cell(x, "expense")).join("")}
+          <td class="num bal ${e.balance < 0 ? "neg" : ""}">${esc(money(e.balance, mainCur(), 0))}</td></tr>`;
+      }
+      if (!any && showEmpty) html += emptyRow(d);
+      if (!todayShown && ds === today) pushToday();
+    }
+  }
+  $("#ledger-table").innerHTML = html;
+
+  // Özet kartları: bugünkü bakiye, dönem sonu, en düşük nokta
+  const upToToday = events.filter((e) => e.date <= today && e.date <= end);
+  const nowBal = (upToToday.length ? upToToday[upToToday.length - 1].balance : undefined)
+    ?? (Number(state.profile.openingBalance) || 0);
+  const future = rows.filter((e) => e.date > today);
+  let low = { balance: nowBal, date: today };
+  future.forEach((e) => { if (e.balance < low.balance) low = e; });
+  const endBal = rows.length ? rows[rows.length - 1].balance : startBal;
+  $("#ledger-summary").innerHTML = `
+    <div class="card stat balance"><span>Bugünkü bakiye</span><strong class="${nowBal < 0 ? "neg" : ""}">${esc(money(nowBal, mainCur(), 0))}</strong></div>
+    <div class="card stat ${low.balance < 0 ? "expense" : "income"}"><span>En sıkışık gün</span><strong>${esc(money(low.balance, mainCur(), 0))}</strong><small>${esc(fmtDate(low.date))}${low.balance > 0 ? " · bu kadar serbest paran var" : " · açık veriyorsun!"}</small></div>
+    <div class="card stat balance"><span>Dönem sonu</span><strong class="${endBal < 0 ? "neg" : ""}">${esc(money(endBal, mainCur(), 0))}</strong><small>${esc(fmtDate(`${to}-${daysIn(to)}`))}</small></div>
+    ${missingRate ? `<p class="error" style="grid-column:1/-1">Bazı dövizli hareketlerin kuru girilmemiş; Ayarlar'dan kur gir.</p>` : ""}`;
+  $$(".neg", $("#ledger-summary")).forEach((x) => x.classList.add("neg"));
+}
+$("#ledger-range").addEventListener("change", renderLedger);
+$("#ledger-empty-days").addEventListener("change", renderLedger);
+
+$("#ledger-table").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-ledger]");
+  if (!tr) return;
+  if (tr.dataset.kind === "virtual") {
+    const [rid, occ] = tr.dataset.ledger.split(":");
+    const r = state.recurring.find((x) => x.id === rid);
+    if (r) openVirtual(r, occ);
+  } else {
+    const tx = state.allTx.find((t) => t.id === tr.dataset.ledger);
+    if (tx) openTx(tx);
+  }
+});
+
+function renderRecurring() {
+  const sym = (c) => c || "TRY";
+  $("#recurring-list").innerHTML = state.recurring
+    .sort((a, b) => a.day - b.day)
+    .map((r) => {
+      const c = catById(r.categoryId);
+      return `<li class="tx" data-recurring="${esc(r.id)}">
+        <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
+        <span class="tx-main"><strong>${esc(r.name)}</strong>
+          <small>Her ayın ${r.day}. günü · ${esc(r.startMonth)}${r.endMonth ? " → " + esc(r.endMonth) : " → süresiz"}${r.member ? " · " + esc(r.member) : ""}</small></span>
+        <span class="tx-amt ${r.type}">${r.type === "income" ? "+" : "−"}${esc(money(r.amount, sym(r.currency)))}</span>
+      </li>`;
+    }).join("") || emptyLi("Henüz düzenli gelir/gider yok.");
+}
+$("#recurring-list").addEventListener("click", (e) => {
+  const li = e.target.closest("[data-recurring]");
+  if (!li) return;
+  const r = state.recurring.find((x) => x.id === li.dataset.recurring);
+  if (r && confirm(`"${r.name}" düzenli kaydı silinsin mi? (Geçmişte gerçekleşen kayıtlar kalır)`)) fb.deleteRecurring(state.user.uid, r.id);
+});
+
+// ---------- İşlem formu ----------
+const dlg = $("#tx-dialog");
+const txForm = $("#tx-form");
+
+function fillCategoryOptions(type, selected) {
+  const cats = state.categories.filter((c) => c.type === type);
+  txForm.categoryId.innerHTML = cats.map((c) =>
+    `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("");
+}
+
+let virtualCtx = null; // düzenli ödemeden açılan form: { r, occ }
+
+function openTx(tx = null, opts = {}) {
+  virtualCtx = opts.virtual || null;
+  state.editingId = tx?.id || null;
+  $("#tx-title").textContent = virtualCtx ? "Planlanan düzenli hareket" : tx ? "İşlemi düzenle" : "Yeni işlem";
+  $("#tx-delete").hidden = !state.editingId;
+  $("#tx-skip").hidden = !virtualCtx;
+  $("#tx-stop").hidden = !virtualCtx;
+  $("#tx-error").textContent = "";
+  const type = tx?.type || "expense";
+  txForm.type.value = type;
+  fillCategoryOptions(type, tx?.categoryId);
+  txForm.amount.value = tx ? String(tx.amount).replace(".", ",") : "";
+  txForm.currency.value = tx?.currency || "TRY";
+  const defaultDate = state.month === monthKey(new Date()) ? todayStr() : `${state.month}-01`;
+  txForm.date.value = tx?.date || defaultDate;
+  txForm.note.value = tx?.note || "";
+  txForm.planned.checked = virtualCtx ? false : !!tx?.planned;
+  $("#planned-field").hidden = !!virtualCtx;
+  txForm.repeat.checked = false;
+  txForm.endMonth.value = "";
+  $("#repeat-field").hidden = !!tx;
+  $("#end-month-field").hidden = true;
+  const members = state.profile.members || [];
+  $("#tx-member-field").hidden = members.length === 0;
+  txForm.member.innerHTML = `<option value="">—</option>` +
+    members.map((m) => `<option ${m === tx?.member ? "selected" : ""}>${esc(m)}</option>`).join("");
+  const items = tx?.items || [];
+  $("#tx-items").hidden = items.length === 0;
+  $("#tx-items").innerHTML = items.length ? `<b>Fiş kalemleri</b>${itemsTable(items)}` : "";
+  $("#tx-form").querySelector('[value="save"]').textContent = virtualCtx ? "Gerçekleşti olarak kaydet" : "Kaydet";
+  dlg.showModal();
+  if (!tx) setTimeout(() => txForm.amount.focus(), 50);
+}
+
+function openVirtual(r, occ) {
+  const day = String(Math.min(r.day, daysIn(occ))).padStart(2, "0");
+  openTx({ type: r.type, amount: r.amount, currency: r.currency, categoryId: r.categoryId,
+    date: `${occ}-${day}`, note: r.name, member: r.member }, { virtual: { r, occ } });
+}
+
+function itemsTable(items) {
+  return `<table class="ledger"><tr><th>Ürün</th><th class="num">Miktar</th><th class="num">Birim</th><th class="num">Tutar</th></tr>${
+    items.map((i) => `<tr><td class="desc">${esc(i.name)}</td><td class="num">${i.qty ?? ""} ${esc(i.unit || "")}</td>
+      <td class="num">${i.unitPrice != null ? num(i.unitPrice) : ""}</td><td class="num">${i.total != null ? num(i.total) : ""}</td></tr>`).join("")
+  }</table>`;
+}
+
+$$('input[name="type"]', txForm).forEach((r) => r.addEventListener("change", () => fillCategoryOptions(txForm.type.value)));
+txForm.repeat.addEventListener("change", () => ($("#end-month-field").hidden = !txForm.repeat.checked));
+$("#add-btn").addEventListener("click", () => openTx());
+$("#tx-cancel").addEventListener("click", () => dlg.close());
+
+document.addEventListener("click", (e) => {
+  const li = e.target.closest(".tx[data-id]");
+  if (!li) return;
+  const tx = state.allTx.find((t) => t.id === li.dataset.id);
+  if (tx) openTx(tx);
+});
+
+txForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const amount = parseAmount(txForm.amount.value);
+  if (!(amount > 0)) return ($("#tx-error").textContent = "Geçerli bir tutar gir.");
+  if (!txForm.categoryId.value) return ($("#tx-error").textContent = "Kategori seç.");
+  if (!txForm.date.value) return ($("#tx-error").textContent = "Tarih seç.");
+  const uid = state.user.uid;
+  const data = {
+    type: txForm.type.value,
+    amount,
+    currency: txForm.currency.value,
+    categoryId: txForm.categoryId.value,
+    date: txForm.date.value,
+    note: txForm.note.value.trim(),
+    member: txForm.member.value,
+    planned: txForm.planned.checked,
+  };
+  let p;
+  if (!state.editingId && !virtualCtx && txForm.repeat.checked) {
+    const endMonth = txForm.endMonth.value || null;
+    p = fb.addRecurring(uid, {
+      name: data.note || catById(data.categoryId).name, type: data.type, amount, currency: data.currency,
+      categoryId: data.categoryId, day: Number(data.date.slice(8, 10)), startMonth: data.date.slice(0, 7),
+      endMonth, member: data.member, skips: [],
+    });
+    toast("Düzenli kayıt eklendi — Döküm'de görünür");
+  } else if (virtualCtx) {
+    p = fb.addTransaction(uid, { ...data, planned: false, recurringId: virtualCtx.r.id, occurrence: virtualCtx.occ, source: "manual" });
+    toast("Gerçekleşti olarak kaydedildi");
+  } else if (state.editingId) {
+    p = fb.updateTransaction(uid, state.editingId, data);
+    toast("Güncellendi");
+  } else {
+    p = fb.addTransaction(uid, { ...data, source: "manual" });
+    toast("Eklendi");
+  }
+  dlg.close();
+  if (!data.date.startsWith(state.month) && state.view !== "ledger") {
+    state.month = data.date.slice(0, 7);
+    subscribeMonth();
+  }
+  p.catch((err) => toast("Kaydedilemedi: " + (err.code || err.message)));
+});
+
+$("#tx-delete").addEventListener("click", async () => {
+  if (!state.editingId || !confirm("Bu işlem silinsin mi?")) return;
+  fb.deleteTransaction(state.user.uid, state.editingId).catch((err) => toast("Silinemedi: " + err.code));
+  dlg.close();
+  toast("Silindi");
+});
+$("#tx-skip").addEventListener("click", () => {
+  if (!virtualCtx) return;
+  const { r, occ } = virtualCtx;
+  fb.updateRecurring(state.user.uid, r.id, { skips: [...(r.skips || []), occ] });
+  dlg.close();
+  toast("Bu ay atlandı");
+});
+$("#tx-stop").addEventListener("click", () => {
+  if (!virtualCtx) return;
+  const { r, occ } = virtualCtx;
+  if (!confirm(`"${r.name}" tekrarı ${occ} ayından itibaren durdurulsun mu?`)) return;
+  const prev = shiftMonth(occ, -1);
+  const p = prev < r.startMonth ? fb.deleteRecurring(state.user.uid, r.id) : fb.updateRecurring(state.user.uid, r.id, { endMonth: prev });
+  p.catch((err) => toast("Hata: " + err.code));
+  dlg.close();
+});
+
+// ---------- CSV dışa aktarma ----------
+$("#export-btn").addEventListener("click", async () => {
+  const all = await fb.getAllTransactions(state.user.uid);
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["Tarih", "Tür", "Kategori", "Tutar", "Birim", "Durum", "Kişi", "Açıklama"].map(q).join(";")];
+  all.forEach((t) => rows.push([t.date, t.type === "income" ? "Gelir" : "Gider", catById(t.categoryId).name,
+    String(t.amount).replace(".", ","), t.currency || "TRY", t.planned ? "Planlanan" : "Gerçekleşti", t.member, t.note].map(q).join(";")));
+  const blob = new Blob(["﻿" + rows.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `butce-${todayStr()}.csv` });
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+// ---------- PWA ----------
+import("./import.js").then((m) => m.setup({ fb, state, helpers: { $, $$, esc, toast, parseAmount, num, money, catById, todayStr, itemsTable } }));
+
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $("#install-card").hidden = false;
+});
+$("#install-btn").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $("#install-card").hidden = true;
+});
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("/sw.js").catch(console.error);
+}
