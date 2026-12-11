@@ -243,3 +243,9 @@ dialog input[type=file] { margin: .5rem 0; }
 .ai-item { padding: .6rem .75rem; border-radius: 10px; background: var(--bg); margin: .4rem 0; font-size: .9rem; }
 .ai-item b { display: block; margin-bottom: .15rem; }
 .ai-item .save { color: var(--income); font-weight: 700; font-size: .85rem; }
+
+/* Dosya seçme düğmeleri */
+.pick-row { display: flex; gap: .5rem; margin: .6rem 0 .3rem; flex-wrap: wrap; }
+.pick { flex: 1; position: relative; overflow: hidden; min-width: 96px; flex-direction: column; gap: .15rem; text-align: center; line-height: 1.2; padding: .6rem .4rem; }
+.pick input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; margin: 0; }
+.pick-hint { margin-top: 0; }

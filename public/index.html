@@ -338,7 +338,11 @@
       <h3>Ekstre yükle</h3>
       <p class="muted small">Bankanın verdiği <b>Excel / CSV</b> dosyasını ya da <b>PDF / fotoğraf</b> ekstreyi seç.
         Excel/CSV telefonda okunur; PDF/fotoğraf yapay zeka ile okunur.</p>
-      <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,image/*" />
+      <div class="pick-row">
+        <label class="btn pick">📁 Dosyalar / Drive<input type="file" class="import-input" accept=".csv,.xlsx,.xls,.pdf,text/csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+        <label class="btn pick">🖼️ Fotoğraf<input type="file" class="import-input" accept="image/*" /></label>
+      </div>
+      <p class="muted small pick-hint">"Dosyalar / Drive" telefonun dosya seçicisini açar: İndirilenler, Google Drive, e-posta ekleri… (Drive görünmüyorsa seçicide ☰ menüsüne dokun.)</p>
       <div id="import-mapping" hidden>
         <div class="rates">
           <label class="field"><span>Tarih sütunu</span><select id="map-date"></select></label>
@@ -373,7 +377,11 @@
     <form method="dialog">
       <h3>Fiş tara</h3>
       <p class="muted small">Fişin fotoğrafını çek ya da seç. Ürünler ve toplam otomatik okunur, kontrol edip kaydedersin.</p>
-      <input type="file" id="receipt-file" accept="image/*,.pdf" capture="environment" />
+      <div class="pick-row">
+        <label class="btn pick">📷 Kamera<input type="file" class="receipt-input" accept="image/*" capture="environment" /></label>
+        <label class="btn pick">🖼️ Galeri<input type="file" class="receipt-input" accept="image/*" /></label>
+        <label class="btn pick">📁 Dosya / Drive<input type="file" class="receipt-input" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,application/pdf,image/jpeg,image/png,image/heic,image/webp" /></label>
+      </div>
       <p id="receipt-status" class="muted small"></p>
       <div id="receipt-result"></div>
       <div class="dialog-actions">

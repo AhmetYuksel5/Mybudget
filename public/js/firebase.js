@@ -368,8 +368,12 @@ ${JSON.stringify(summary)}`,
 
 async function fileToBase64(file) {
   let blob = file;
-  // Büyük fotoğrafları küçült (hız + maliyet)
-  if (file.type.startsWith("image/") && file.size > 900_000) {
+  // Dosya seçiciden gelen bazı dosyalarda tür boş olabilir: uzantıdan bul
+  const ext = (file.name || "").split(".").pop().toLowerCase();
+  const byExt = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif" };
+  const mime = file.type || byExt[ext] || "application/octet-stream";
+  // Büyük fotoğrafları küçült (hız + maliyet); tarayıcı açamazsa (ör. HEIC) olduğu gibi gönder
+  if (mime.startsWith("image/") && file.size > 900_000) try {
     const bmp = await createImageBitmap(file);
     const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas");
@@ -377,9 +381,9 @@ async function fileToBase64(file) {
     c.height = Math.round(bmp.height * scale);
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
     blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
-  }
+  } catch { blob = file; }
   const buf = new Uint8Array(await blob.arrayBuffer());
   let bin = "";
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  return { base64: btoa(bin), mimeType: blob.type || "application/octet-stream" };
+  return { base64: btoa(bin), mimeType: blob === file ? mime : blob.type };
 }

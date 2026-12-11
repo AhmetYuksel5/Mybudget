@@ -225,7 +225,7 @@ export function setup(c) {
 
   $("#import-btn").addEventListener("click", () => {
     parsed = []; sheetRows = [];
-    $("#import-file").value = "";
+    c.helpers.$$(".import-input").forEach((i) => (i.value = ""));
     $("#import-mapping").hidden = true;
     $("#import-preview").innerHTML = "";
     $("#import-status").textContent = "";
@@ -236,9 +236,10 @@ export function setup(c) {
   });
   $("#import-cancel").addEventListener("click", () => dlg.close());
 
-  $("#import-file").addEventListener("change", async (e) => {
+  const onImportFile = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    e.target.value = ""; // aynı dosya tekrar seçilebilsin
     $("#import-mapping").hidden = true;
     $("#import-preview").innerHTML = "";
     try {
@@ -258,7 +259,8 @@ export function setup(c) {
       console.error(err);
       $("#import-status").textContent = "Okunamadı: " + aiError(err);
     }
-  });
+  };
+  c.helpers.$$(".import-input").forEach((inp) => inp.addEventListener("change", onImportFile));
   ["#map-date", "#map-desc", "#map-amount", "#map-credit", "#map-sign"].forEach((s) => $(s).addEventListener("change", applyMapping));
   $("#import-preview").addEventListener("change", (e) => {
     if (e.target.dataset.inc) parsed[+e.target.dataset.inc].include = e.target.checked;
@@ -298,16 +300,17 @@ export function setup(c) {
   const rdlg = $("#receipt-dialog");
   $("#receipt-btn").addEventListener("click", () => {
     receipt = null;
-    $("#receipt-file").value = "";
+    c.helpers.$$(".receipt-input").forEach((i) => (i.value = ""));
     $("#receipt-result").innerHTML = "";
     $("#receipt-status").textContent = "";
     $("#receipt-save").disabled = true;
     rdlg.showModal();
   });
   $("#receipt-cancel").addEventListener("click", () => rdlg.close());
-  $("#receipt-file").addEventListener("change", async (e) => {
+  const onReceiptFile = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    e.target.value = "";
     $("#receipt-status").textContent = "Fiş okunuyor…";
     $("#receipt-result").innerHTML = "";
     try {
@@ -335,7 +338,8 @@ export function setup(c) {
       console.error(err);
       $("#receipt-status").textContent = "Okunamadı: " + aiError(err);
     }
-  });
+  };
+  c.helpers.$$(".receipt-input").forEach((inp) => inp.addEventListener("change", onReceiptFile));
   $("#receipt-save").addEventListener("click", async () => {
     const total = c.helpers.parseAmount($("#r-total").value);
     if (!(total > 0)) return toast("Toplam geçersiz");
