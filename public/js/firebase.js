@@ -13,7 +13,7 @@ import { firebaseConfig, AI_MODEL, RECAPTCHA_SITE_KEY } from "./firebase-config.
 import { merchantKey, productKey } from "./text.js";
 import * as vault from "./vault.js";
 export { vault };
-export { merchantKey, merchantWords, merchantName, productKey } from "./text.js";
+export { merchantKey, merchantWords, merchantName, productKey, shortName } from "./text.js";
 
 // Yerel geliştirme: localhost'ta ve ayar yoksa Firebase emülatörlerine bağlan (npm run serve).
 const useEmulator = ["localhost", "127.0.0.1"].includes(location.hostname) && !firebaseConfig.apiKey;
@@ -436,14 +436,16 @@ export const scanStatement = (file, categoryNames = []) => askGemini(
 Her hareket için: tarih (YYYY-MM-DD), açıklama (işyeri adı), tutar (pozitif sayı, TL), tür:
 harcama/borç ise "expense", iade/ödeme/para girişi ise "income". Taksitli işlemlerde bu ekstreye düşen taksit tutarını yaz ve açıklamaya "taksit x/y" ekle.
 Dönem borcu, asgari ödeme, faiz oranı gibi özet satırlarını hareket olarak ekleme.
-Her hareket için category alanına şu kategorilerden en uygununu yaz: ${categoryNames.join(", ") || "Diğer"}.`,
+Her hareket için category alanına şu kategorilerden en uygununu yaz: ${categoryNames.join(", ") || "Diğer"}.
+Ayrıca bank alanına bankanın adını, account alanına belgenin türünü ve görünüyorsa kart/hesap numarasının son 4 hanesini yaz (örn. "kredi kartı **** 1234" ya da "vadesiz hesap").`,
   file,
   (S) => S.object({ properties: {
     transactions: S.array({ items: S.object({ properties: {
       date: S.string(), description: S.string(), amount: S.number(), type: S.enumString({ enum: ["expense", "income"] }),
       category: S.string(),
     }, optionalProperties: ["category"] }) }),
-  } }),
+    bank: S.string(), account: S.string(),
+  }, optionalProperties: ["bank", "account"] }),
 );
 
 async function askGeminiText(prompt, schemaFn, what = "text") {

@@ -472,13 +472,21 @@ function matchTag(t) {
   return "";
 }
 
+/** Listede görünen ad: fiş mağazası, ekstre için kısaltılmış işyeri adı ("MIGROS TICARET A.S. 4512…" -> "Migros") */
+function txName(t) {
+  if (t.store) return t.store;
+  if (t.source === "import" || t.bankNote) return fb.shortName(t.bankNote || t.note) || t.note;
+  return "";
+}
+
 function txItem(t) {
   const c = catById(t.categoryId);
+  const name = txName(t);
   const sign = t.type === "income" ? "+" : t.type === "transfer" ? "↔ " : "−";
   return `<li class="tx" data-id="${esc(t.id)}">
     <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
-    <span class="tx-main"><strong>${esc(t.store || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
-      <small>${esc(fmtDate(t.date))}${t.member ? " · " + esc(t.member) : ""}${t.note ? " · " + esc(t.note) : ""}</small></span>
+    <span class="tx-main"><strong>${esc(name || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
+      <small>${esc(fmtDate(t.date))}${name ? " · " + esc(t.splits?.length ? t.splits.map((p) => catById(p.categoryId).name).join(" + ") : c.name) : ""}${t.member ? " · " + esc(t.member) : ""}${t.note && t.note !== name && t.source !== "import" ? " · " + esc(t.note) : ""}</small></span>
     <span class="tx-amt ${t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
   </li>`;
 }
@@ -790,7 +798,7 @@ function renderLedger() {
         const a = num(e.amount);
         const cell = (c, type) => (cur === c && e.type === type ? `<td class="num ${type === "income" ? "in" : "out"}">${a}</td>` : "<td></td>");
         const c = catById(e.categoryId);
-        const desc = e.note || e.store || c.name;
+        const desc = txName(e) || e.note || c.name;
         html += `<tr class="clickable ${e.planned ? "planned" : ""}" data-ledger="${esc(e.id)}" data-kind="${e.kind}">
           <td>${d}</td>
           <td class="desc">${esc(desc)}${e.member ? ` <span class="tag">${esc(e.member)}</span>` : ""}${e.kind === "virtual" ? '<span class="tag">↻ düzenli</span>' : e.planned ? '<span class="tag">plan</span>' : ""}</td>
@@ -904,11 +912,16 @@ function openTx(tx = null, opts = {}) {
   txForm.member.innerHTML = `<option value="">—</option>` +
     members.map((m) => `<option ${m === tx?.member ? "selected" : ""}>${esc(m)}</option>`).join("");
   const items = tx?.items || [];
-  $("#tx-items").hidden = items.length === 0;
   const splitInfo = tx?.splits?.length ? `<p class="small"><b>Kategorilere dağılım:</b> ${tx.splits.map((p) => { const k = catById(p.categoryId); return `${esc(k.icon || "")} ${esc(k.name)} ${esc(money(p.amount, tx.currency || "TRY"))}`; }).join(" · ")}<br><small class="muted">Kategoriyi değiştirirsen tamamı seçtiğin kategoriye geçer.</small></p>` : "";
   const matchInfo = tx?.match === "both" ? `<p class="small">🏦🧾 Banka ve fiş eşleşti${tx.bankNote ? `: ${esc(tx.bankNote)}` : ""}${tx.bankDate ? ` · ${esc(fmtDate(tx.bankDate))}` : ""}</p>`
-    : tx?.source === "receipt" ? `<p class="small muted">Yalnızca fiş var; ekstre yüklenince bankayla eşleşir. Eşleşmezse nakit harcamadır.</p>` : "";
-  $("#tx-items").innerHTML = matchInfo + splitInfo + (items.length ? `<b>Fiş kalemleri</b>${itemsTable(items)}` : "");
+    : tx?.source === "receipt" ? `<p class="small muted">Yalnızca fiş var; ekstre yüklenince bankayla eşleşir. Eşleşmezse nakit harcamadır.</p>`
+    : tx?.source === "import" ? `<p class="small muted">🏦 ${esc(tx.account || "Ekstre")}${tx.bankNote ? ` · ${esc(tx.bankNote)}` : ""}</p>` : "";
+  // Transferin diğer hesaptaki karşılığı
+  const twin = tx?.type === "transfer" && state.allTx.find((o) => o.id !== tx.id && o.type === "transfer" && Math.abs(o.amount - tx.amount) < 0.01
+    && Math.abs((new Date(o.date) - new Date(tx.date)) / 86400000) <= 2 && (o.account || "") !== (tx.account || ""));
+  const twinInfo = tx?.type === "transfer" ? `<p class="small">↔ Transfer: harcama ya da gelir sayılmaz.${twin ? ` Karşılığı: ${esc(twin.account || "diğer hesap")} · ${esc(twin.bankNote || twin.note || "")} · ${esc(fmtDate(twin.date))}` : ""}</p>` : "";
+  $("#tx-items").innerHTML = twinInfo + matchInfo + splitInfo + (items.length ? `<b>Fiş kalemleri</b>${itemsTable(items)}` : "");
+  $("#tx-items").hidden = !$("#tx-items").innerHTML;
   $("#tx-form").querySelector('[value="save"]').textContent = virtualCtx ? "Gerçekleşti olarak kaydet" : "Kaydet";
   dlg.showModal();
   if (!tx) setTimeout(() => txForm.amount.focus(), 50);

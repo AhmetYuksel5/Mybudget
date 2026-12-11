@@ -14,7 +14,7 @@ function merchantOf(t) {
   if (t.store) return ctx.fb.merchantName(t.store) || t.store;
   const note = String(t.note || "");
   if (note.includes(" · ")) return ctx.fb.merchantName(note.split(" · ")[0]) || note.split(" · ")[0].trim();
-  return ctx.fb.merchantName(note) || ctx.helpers.catById(t.categoryId).name;
+  return ctx.fb.merchantName(t.bankNote || note) || ctx.helpers.catById(t.categoryId).name;
 }
 
 function unitPrice(i) {

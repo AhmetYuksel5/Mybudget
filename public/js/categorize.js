@@ -218,7 +218,7 @@ export function findTransferPair(row, account, others = []) {
     && (!account || !oAcc || oAcc !== account) && (TRANSFERISH.test(row.note) || TRANSFERISH.test(oNote) || isTransferText(oNote));
   const tx = ctx.state.allTx.find((t) => !t.planned && t.source === "import" && ok(t, t.account, t.bankNote || t.note));
   if (tx) return { tx };
-  const r = others.find((o) => o !== row && o.account !== account && ok(o, o.account, o.note));
+  const r = others.find((o) => o !== row && !o.dup && (o.file !== row.file || (o.account || "") !== (account || "")) && ok(o, o.account, o.note));
   return r ? { row: r } : null;
 }
 
@@ -243,3 +243,72 @@ export function findPlannedFor(row, used = new Set()) {
 
 function shiftMonth(m, n) { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
 function daysInMonth(m) { const [y, mo] = m.split("-").map(Number); return new Date(y, mo, 0).getDate(); }
+
+// ---------- Birden çok ekstreyi birleştirme ----------
+const norm = (t) => String(t || "").replace(/İ/g, "I").replace(/ı/g, "i");
+// Ekstrelerdeki özet satırları: hareket değil, içeri alınmaz
+const SUMMARY_RE = /(önceki|onceki|gecen|geçen) d[oö]nem|d[oö]nem (borcu|bor[cç]u|i[cç]i harcama)|hesap kesim|asgari (ödeme|odeme)|toplam (borç|borc|tutar|harcama|alacak)|kullan[ıi]labilir limit|devreden|devir bakiye|acilis bakiye|açılış bakiye|kapan[ıi]s bakiye|kapanış bakiye|son ödeme tarihi|son odeme tarihi|ekstre (borcu|tutar)/i;
+export const isSummaryRow = (text) => SUMMARY_RE.test(norm(text));
+
+const BANKS = [
+  [/garanti|bonus/i, "Garanti"], [/yap[ıi] ?kredi|world ?card|worldcard/i, "Yapı Kredi"], [/akbank|axess|wings/i, "Akbank"],
+  [/i[sş] ?bank|maximum|t[uü]rkiye i[sş]/i, "İş Bankası"], [/ziraat|bankkart/i, "Ziraat"], [/halkbank|paraf/i, "Halkbank"],
+  [/vak[ıi]f ?bank|vakifbank/i, "VakıfBank"], [/qnb|finansbank|cardfinans/i, "QNB"], [/enpara/i, "Enpara"],
+  [/deniz ?bank|bonus ?flas/i, "DenizBank"], [/\bteb\b/i, "TEB"], [/\bing\b/i, "ING"], [/kuveyt/i, "Kuveyt Türk"],
+  [/papara/i, "Papara"], [/hsbc/i, "HSBC"], [/odea/i, "Odeabank"], [/fibabanka/i, "Fibabanka"], [/albaraka/i, "Albaraka"],
+];
+/** Dosya adı ve ekstrenin başlık metninden "Garanti kart *1234" gibi hesap adı tahmini; bulunamazsa "" */
+export function guessAccount(...texts) {
+  const t = norm(texts.filter(Boolean).join(" "));
+  const bank = BANKS.find(([re]) => re.test(t))?.[1] || "";
+  const card = /kredi ?kart|kart ekstre|hesap [oö]zeti|bonus|axess|world|maximum|paraf|bankkart|card/i.test(t);
+  const acc = /vadesiz|hesap hareket|hesap d[oö]k[uü]m|iban|hesap no/i.test(t);
+  const last4 = t.match(/\d{4}[\s*xX-]*\*{2,}[\s*xX-]*(\d{4})/)?.[1] || t.match(/\*{2,}\s?(\d{4})/)?.[1] || "";
+  if (!bank && !last4) return "";
+  const kind = card && !acc ? "kart" : acc && !card ? "hesap" : card ? "kart" : "";
+  return [bank || "Banka", kind, last4 ? "*" + last4 : ""].filter(Boolean).join(" ").slice(0, 40);
+}
+
+/** Yüklenen satırları (bir ya da birden çok dosyadan) mevcut kayıtlarla ve birbirleriyle ilişkilendirir.
+ *  Her satır: {date, amount, type, note, account, file}. Sonuç satırlara yazılır:
+ *  dup (zaten kayıtlı), transfer + why + pair/pairRow, match (fiş), plan (düzenli/planlı) */
+export function classifyRows(rows) {
+  const imported = new Map(); // "tarih|tutar|tür" -> hesap adları
+  ctx.state.allTx.filter((t) => t.source === "import" || t.match === "both").forEach((t) => {
+    for (const ty of t.type === TRANSFER ? ["expense", "income"] : [t.type]) {
+      const k = `${t.bankDate || t.date}|${t.amount}|${ty}`;
+      (imported.get(k) || imported.set(k, new Set()).get(k)).add(t.account || "");
+    }
+  });
+  const used = new Set(), usedPlan = new Set();
+  rows.forEach((p) => {
+    const accs = imported.get(`${p.date}|${p.amount}|${p.type}`);
+    // Hesap adı biliniyorsa yalnızca aynı hesaptaki aynı hareket tekrar sayılır
+    p.dup = !!accs && (!p.account || accs.has("") || accs.has(p.account));
+    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false });
+  });
+  // Aynı hesabın çakışan iki ekstresi (ör. Kasım ve Aralık dökümünde ortak günler): ikinci kopya alınmaz
+  const seen = new Map();
+  rows.forEach((p) => {
+    if (p.dup) return;
+    const k = `${p.account || ""}|${p.date}|${p.amount}|${p.type}|${norm(p.note).toLowerCase()}`;
+    const first = seen.get(k);
+    if (first && first.file !== p.file) Object.assign(p, { dup: true, include: false });
+    else if (!first) seen.set(k, p);
+  });
+  rows.forEach((p) => {
+    if (p.dup) return;
+    const learned = ruleCategory(p.note, p.type) === TRANSFER;
+    const pair = findTransferPair(p, p.account, rows);
+    if (learned) Object.assign(p, { transfer: true, why: "öğrenildi" });
+    else if (isTransferText(p.note)) Object.assign(p, { transfer: true, why: /atm|nakit|para c|bankamatik/i.test(norm(p.note)) ? "nakit çekim" : "kart ödemesi / hesaplar arası" });
+    if (pair?.tx) Object.assign(p, { transfer: true, pair: pair.tx, why: `karşılığı ${pair.tx.account || "diğer hesap"}: ${pair.tx.bankNote || pair.tx.note}` });
+    else if (pair?.row) Object.assign(p, { transfer: true, pairRow: pair.row, why: `karşılığı ${pair.row.account || pair.row.file}: ${pair.row.note}` });
+    if (p.transfer) return;
+    const m = findReceiptFor(p, used);
+    if (m) { p.match = m.tx; p.ambiguous = m.ambiguous; p.useMatch = !m.ambiguous; used.add(m.tx.id); return; }
+    const pl = findPlannedFor(p, usedPlan);
+    if (pl) { p.plan = pl; p.usePlan = true; usedPlan.add(pl.key); }
+  });
+  return rows;
+}

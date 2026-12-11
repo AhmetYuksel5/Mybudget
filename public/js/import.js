@@ -1,8 +1,9 @@
 // Ekstre (Excel/CSV/PDF/fotoğraf) içe aktarma ve fiş tarama
 let ctx;
-let parsed = []; // içe aktarılacak satırlar: {date, note, amount, type, dup}
-let sheetRows = []; // Excel/CSV ham satırlar
-let headerIdx = 0;
+let parsed = []; // içe aktarılacak satırlar (tüm dosyalardan): {date, note, amount, type, account, file, dup…}
+let files = []; // seçilen ekstreler: {name, account, rows, sheet?, headerIdx?}
+let mapIdx = -1; // sütun eşleştirmesi gösterilen Excel/CSV dosyası
+let skipped = 0; // özet satırı olduğu için alınmayan satır sayısı
 let receipt = null;
 
 import * as cat from "./categorize.js";
@@ -63,83 +64,88 @@ function detectHeader(rows) {
   return 0;
 }
 
-function setupMapping() {
-  const $ = ctx.helpers.$;
-  headerIdx = detectHeader(sheetRows);
-  const header = sheetRows[headerIdx].map((h, i) => String(h || `Sütun ${i + 1}`).trim());
-  const opts = (sel) => `<option value="-1">—</option>` + header.map((h, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>${ctx.helpers.esc(h)}</option>`).join("");
+/** Başlık satırına göre sütunları ve tutar işaretini tahmin eder */
+function guessMapping(sheet) {
+  const headerIdx = detectHeader(sheet);
+  const header = (sheet[headerIdx] || []).map((h, i) => String(h || `Sütun ${i + 1}`).trim());
   const find = (re) => header.findIndex((h) => re.test(h.toLocaleLowerCase("tr")));
-  const dateI = find(/tarih/);
-  const descI = find(/açıklama|aciklama|işlem|islem|işyeri|isyeri|description|detay/);
-  let amountI = find(/^tutar|tutar|amount|borç|borc|miktar/);
-  const creditI = find(/alacak/);
-  if (amountI === creditI) amountI = find(/tutar|borç|borc/);
-  $("#map-date").innerHTML = opts(dateI);
-  $("#map-desc").innerHTML = opts(descI);
-  $("#map-amount").innerHTML = opts(amountI);
-  $("#map-credit").innerHTML = opts(creditI);
+  const di = find(/tarih/);
+  const de = find(/açıklama|aciklama|işlem|islem|işyeri|isyeri|description|detay/);
+  let ai = find(/^tutar|tutar|amount|borç|borc|miktar/);
+  const ci = find(/alacak/);
+  if (ai === ci) ai = find(/tutar|borç|borc/);
   // İşaret tahmini: pozitifler çoğunluktaysa kredi kartı ekstresi
-  const vals = sheetRows.slice(headerIdx + 1).map((r) => parseNum(r[amountI])).filter(Number.isFinite);
-  $("#map-sign").value = vals.filter((v) => v > 0).length >= vals.filter((v) => v < 0).length ? "card" : "bank";
+  const vals = sheet.slice(headerIdx + 1).map((r) => parseNum(r[ai])).filter(Number.isFinite);
+  const card = vals.filter((v) => v > 0).length >= vals.filter((v) => v < 0).length;
+  return { headerIdx, header, di, de, ai, ci, card };
+}
+
+function sheetToRows(sheet, m) {
+  const out = [];
+  for (const r of sheet.slice(m.headerIdx + 1)) {
+    const date = parseDate(r[m.di]);
+    if (!date) continue;
+    let amt = m.ai >= 0 ? parseNum(r[m.ai]) : NaN;
+    const credit = m.ci >= 0 ? parseNum(r[m.ci]) : NaN;
+    let type;
+    if (m.ci >= 0 && Number.isFinite(credit) && credit !== 0 && (!Number.isFinite(amt) || amt === 0)) {
+      amt = Math.abs(credit); type = "income";
+    } else if (Number.isFinite(amt) && amt !== 0) {
+      type = m.card ? (amt > 0 ? "expense" : "income") : (amt < 0 ? "expense" : "income");
+      amt = Math.abs(amt);
+    } else continue;
+    out.push({ date, note: String(m.de >= 0 ? r[m.de] : "").trim().slice(0, 200), amount: Math.round(amt * 100) / 100, type });
+  }
+  return out;
+}
+
+/** Tek Excel/CSV dosyasında sütun seçimlerini gösterir (yanlış tahmin düzeltilebilsin) */
+function setupMapping(i) {
+  const $ = ctx.helpers.$;
+  mapIdx = i;
+  const m = files[i].map;
+  const opts = (sel) => `<option value="-1">—</option>` + m.header.map((h, k) => `<option value="${k}" ${k === sel ? "selected" : ""}>${ctx.helpers.esc(h)}</option>`).join("");
+  $("#map-date").innerHTML = opts(m.di);
+  $("#map-desc").innerHTML = opts(m.de);
+  $("#map-amount").innerHTML = opts(m.ai);
+  $("#map-credit").innerHTML = opts(m.ci);
+  $("#map-sign").value = m.card ? "card" : "bank";
   $("#import-mapping").hidden = false;
-  applyMapping();
 }
 
 function applyMapping() {
   const $ = ctx.helpers.$;
-  const di = +$("#map-date").value, de = +$("#map-desc").value, ai = +$("#map-amount").value, ci = +$("#map-credit").value;
-  const card = $("#map-sign").value === "card";
-  parsed = [];
-  for (const r of sheetRows.slice(headerIdx + 1)) {
-    const date = parseDate(r[di]);
-    if (!date) continue;
-    let amt = ai >= 0 ? parseNum(r[ai]) : NaN;
-    const credit = ci >= 0 ? parseNum(r[ci]) : NaN;
-    let type;
-    if (ci >= 0 && Number.isFinite(credit) && credit !== 0 && (!Number.isFinite(amt) || amt === 0)) {
-      amt = Math.abs(credit); type = "income";
-    } else if (Number.isFinite(amt) && amt !== 0) {
-      type = card ? (amt > 0 ? "expense" : "income") : (amt < 0 ? "expense" : "income");
-      amt = Math.abs(amt);
-    } else continue;
-    parsed.push({ date, note: String(de >= 0 ? r[de] : "").trim().slice(0, 200), amount: Math.round(amt * 100) / 100, type });
-  }
+  const f = files[mapIdx];
+  if (!f) return;
+  Object.assign(f.map, { di: +$("#map-date").value, de: +$("#map-desc").value, ai: +$("#map-amount").value, ci: +$("#map-credit").value, card: $("#map-sign").value === "card" });
+  f.rows = sheetToRows(f.sheet, f.map);
   finishParse();
 }
 
 // ---------- Ortak önizleme ----------
 const TAGS = { "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "sözlük": "tahmin", "yapay zeka": "tahmin" };
-const currentAccount = () => ctx.helpers.$("#import-account").value.trim().slice(0, 40);
 
+
+/** Tüm dosyaların satırlarını birleştirir; tekrarları, transferleri, fiş ve planlı eşleşmeleri bulur */
 function finishParse() {
-  // Aynı banka hareketi daha önce içe aktarıldıysa tekrar alınmaz
-  // Hesap adı biliniyorsa farklı hesaplardaki aynı tutarlı hareketler birbirinin tekrarı sayılmaz
-  const account = currentAccount();
-  const imported = new Set(ctx.state.allTx.filter((t) => t.source === "import" || t.match === "both")
-    .filter((t) => !account || !t.account || t.account === account)
-    .flatMap((t) => (t.type === "transfer" ? ["expense", "income"] : [t.type]).map((ty) => `${t.bankDate || t.date}|${t.amount}|${ty}`)));
-  const used = new Set(), usedPlan = new Set();
-  parsed.forEach((p) => {
-    p.dup = imported.has(`${p.date}|${p.amount}|${p.type}`);
-    p.include = !p.dup;
-    Object.assign(p, { match: null, pair: null, plan: null, transfer: false, why: "", changed: false });
-    if (p.dup) return pickCategory(p);
-    // 1) Transfer mi? (öğrenilmiş kural, kart ödemesi/nakit çekim gibi ifadeler, başka hesaptaki ters hareket)
-    const pair = cat.findTransferPair(p, account);
-    if (cat.ruleCategory(p.note, p.type) === cat.TRANSFER) Object.assign(p, { transfer: true, why: "öğrenildi" });
-    else if (cat.isTransferText(p.note)) Object.assign(p, { transfer: true, why: /atm|nakit|para c|bankamatik/i.test(p.note) ? "nakit çekim" : "kart ödemesi / hesaplar arası" });
-    else if (pair) Object.assign(p, { transfer: true, pair: pair.tx, why: `${pair.tx.account || "diğer hesap"}: ${pair.tx.bankNote || pair.tx.note}` });
-    if (!p.transfer) {
-      // 2) Fişle eşleşme (harcamalar)
-      const m = cat.findReceiptFor(p, used);
-      if (m) { p.match = m.tx; p.ambiguous = m.ambiguous; p.useMatch = !m.ambiguous; used.add(m.tx.id); }
-      // 3) Düzenli ödeme / planlı kayıt (maaş, kira, fatura…) gerçekleşti
-      if (!p.match) { const pl = cat.findPlannedFor(p, usedPlan); if (pl) { p.plan = pl; p.usePlan = true; usedPlan.add(pl.key); } }
-    }
-    pickCategory(p);
-  });
+  skipped = 0;
+  parsed = files.flatMap((f, fi) => f.rows.filter((r) => {
+    if (cat.isSummaryRow(r.note)) { skipped++; return false; }
+    return true;
+  }).map((r) => ({ ...r, account: f.account.trim().slice(0, 40), file: f.name, fileIdx: fi })))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  cat.classifyRows(parsed);
+  parsed.forEach(pickCategory);
+  renderFiles();
   renderPreview();
   autoAi();
+}
+
+/** Dosya başına hesap adı (otomatik tahmin, değiştirilebilir) ve satır sayısı */
+function renderFiles() {
+  const { $, esc } = ctx.helpers;
+  $("#import-files").innerHTML = files.map((f, i) => `<label class="field"><span>📄 ${esc(f.name)} · ${f.rows.length} hareket</span>
+    <input data-acc="${i}" list="import-accounts" maxlength="40" value="${esc(f.account)}" placeholder="Hesap / kart adı (ör. Garanti kart *1234)" /></label>`).join("");
 }
 
 /** Satırın kategorisi: öğrenilmiş kural → eşleşen fiş → sözlük → yapay zeka (sonradan) */
@@ -169,7 +175,7 @@ function renderPreview() {
   $("#import-preview").innerHTML = `<tr><th></th><th>Tarih</th><th>Açıklama</th><th>Kategori</th><th class="num">Tutar</th></tr>` +
     parsed.map((p, i) => `<tr class="${p.dup ? "dup" : ""}">
       <td><input type="checkbox" data-inc="${i}" ${p.include ? "checked" : ""} /></td>
-      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || p.note)}${p.merchant ? `<br><small class="muted">${esc(p.note)}</small>` : ""}${p.src && !p.changed ? ` <span class="tag">${TAGS[p.src]}</span>` : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}${matchCell(p, i)}${planCell(p, i)}${whyCell(p)}</td>
+      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || ctx.fb.shortName(p.note))}<br><small class="muted">${files.length > 1 ? `${esc(p.account || p.file)} · ` : ""}${esc(p.note)}</small>${p.src && !p.changed ? ` <span class="tag">${TAGS[p.src]}</span>` : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}${matchCell(p, i)}${planCell(p, i)}${whyCell(p)}</td>
       <td><select data-cat="${i}" ${p.match && p.useMatch && p.match.splits && !p.changed ? "disabled" : ""}>${catOpts(p)}</select></td>
       <td class="num ${p.type === "income" ? "in" : "out"}">${p.type === "income" ? "+" : "−"}${num(p.amount)}</td></tr>`).join("");
   const dups = parsed.filter((p) => p.dup).length;
@@ -177,7 +183,8 @@ function renderPreview() {
   const pending = parsed.filter((p) => !p.src && !p.dup).length;
   const transfers = parsed.filter((p) => p.transfer && p.include).length;
   const plans = parsed.filter((p) => p.plan && p.usePlan && p.include).length;
-  $("#import-status").textContent = `${parsed.length} hareket bulundu`
+  $("#import-status").textContent = (files.length > 1 ? `${files.length} dosya birleştirildi: ` : "") + `${parsed.length} hareket bulundu`
+    + (skipped ? `, ${skipped} özet satırı (dönem borcu, devir vb.) alınmadı` : "")
     + (matched ? `, ${matched} tanesi fişle eşleşti (tek kayıt olarak sayılır)` : "")
     + (plans ? `, ${plans} tanesi planlı/düzenli kayıtla eşleşti` : "")
     + (transfers ? `, ${transfers} tanesi transfer (harcama sayılmaz)` : "")
@@ -225,7 +232,8 @@ export function setup(c) {
   const dlg = $("#import-dialog");
 
   $("#import-btn").addEventListener("click", () => {
-    parsed = []; sheetRows = [];
+    parsed = []; files = []; mapIdx = -1;
+    $("#import-files").innerHTML = "";
     c.helpers.$$(".import-input").forEach((i) => (i.value = ""));
     $("#import-mapping").hidden = true;
     $("#import-preview").innerHTML = "";
@@ -235,40 +243,53 @@ export function setup(c) {
     $("#import-member").innerHTML = `<option value="">—</option>` + members.map((m) => `<option>${esc(m)}</option>`).join("");
     const accounts = [...new Set(c.state.allTx.map((t) => t.account).filter(Boolean))];
     $("#import-accounts").innerHTML = accounts.map((a) => `<option value="${esc(a)}"></option>`).join("");
-    let last = ""; try { last = localStorage.getItem("lastAccount") || ""; } catch {}
-    $("#import-account").value = last;
     dlg.showModal();
   });
   $("#import-cancel").addEventListener("click", () => dlg.close());
 
   const onImportFile = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const list = [...e.target.files];
+    if (!list.length) return;
     e.target.value = ""; // aynı dosya tekrar seçilebilsin
     $("#import-mapping").hidden = true;
     $("#import-preview").innerHTML = "";
-    try {
-      if (/\.(csv|xlsx|xls)$/i.test(file.name)) {
-        $("#import-status").textContent = "Dosya okunuyor…";
-        sheetRows = await readSheet(file);
-        setupMapping();
-      } else {
-        $("#import-status").textContent = "Yapay zeka ekstreyi okuyor… (birkaç saniye sürebilir)";
-        const res = await c.fb.scanStatement(file, c.state.categories.map((x) => x.name));
-        parsed = (res.transactions || [])
-          .map((t) => ({ date: parseDate(t.date), note: String(t.description || "").slice(0, 200), amount: Math.round(Math.abs(t.amount) * 100) / 100, type: t.type === "income" ? "income" : "expense", aiCategory: t.category }))
-          .filter((t) => t.date && t.amount > 0);
-        finishParse();
+    const errors = [];
+    for (const [k, file] of list.entries()) {
+      if (files.some((f) => f.name === file.name && f.size === file.size)) continue; // aynı dosya iki kez eklenmez
+      $("#import-status").textContent = `${list.length > 1 ? `${k + 1}/${list.length} · ` : ""}${file.name} okunuyor…`;
+      try {
+        if (/\.(csv|xlsx|xls)$/i.test(file.name)) {
+          const sheet = await readSheet(file);
+          const map = guessMapping(sheet);
+          const head = sheet.slice(0, map.headerIdx + 1).flat().join(" ");
+          files.push({ name: file.name, size: file.size, sheet, map, rows: sheetToRows(sheet, map), account: cat.guessAccount(file.name, head) });
+        } else {
+          $("#import-status").textContent += " (yapay zeka okuyor, birkaç saniye sürebilir)";
+          const res = await c.fb.scanStatement(file, c.state.categories.map((x) => x.name));
+          const rows = (res.transactions || [])
+            .map((t) => ({ date: parseDate(t.date), note: String(t.description || "").slice(0, 200), amount: Math.round(Math.abs(t.amount) * 100) / 100, type: t.type === "income" ? "income" : "expense", aiCategory: t.category }))
+            .filter((t) => t.date && t.amount > 0);
+          files.push({ name: file.name, size: file.size, rows, account: cat.guessAccount(file.name, res.bank, res.account) });
+        }
+      } catch (err) {
+        console.error(err);
+        errors.push(`${file.name}: ${aiError(err)}`);
       }
-    } catch (err) {
-      console.error(err);
-      $("#import-status").textContent = "Okunamadı: " + aiError(err);
     }
+    // Tek Excel dosyası varsa sütun seçimleri gösterilir
+    const sheets = files.map((f, i) => (f.sheet ? i : -1)).filter((i) => i >= 0);
+    if (files.length === 1 && sheets.length === 1) setupMapping(sheets[0]);
+    if (files.length) finishParse();
+    if (errors.length) $("#import-status").textContent += " Okunamayan: " + errors.join(" · ");
   };
   c.helpers.$$(".import-input").forEach((inp) => inp.addEventListener("change", onImportFile));
   ["#map-date", "#map-desc", "#map-amount", "#map-credit", "#map-sign"].forEach((s) => $(s).addEventListener("change", applyMapping));
-  // Hesap değişince tekrar ve transfer kontrolü yeniden yapılır
-  $("#import-account").addEventListener("change", () => parsed.length && finishParse());
+  // Hesap adı değişince tekrar ve transfer kontrolü yeniden yapılır
+  $("#import-files").addEventListener("change", (e) => {
+    if (e.target.dataset.acc == null) return;
+    files[+e.target.dataset.acc].account = e.target.value;
+    finishParse();
+  });
   $("#import-preview").addEventListener("change", async (e) => {
     if (e.target.dataset.inc) parsed[+e.target.dataset.inc].include = e.target.checked;
     if (e.target.dataset.cat) {
@@ -314,10 +335,9 @@ export function setup(c) {
     const uid = c.state.user.uid;
     const rows = parsed.filter((p) => p.include && p.categoryId);
     if (!rows.length) return toast("Seçili satır yok");
-    const noteOf = (p) => (p.merchant && !p.note.toLocaleLowerCase("tr").startsWith(p.merchant.toLocaleLowerCase("tr")) ? `${p.merchant} · ${p.note}` : p.note).slice(0, 200);
+    // Kayıtta kısa ad görünür, ekstredeki tam metin bankNote'ta saklanır
+    const noteOf = (p) => (p.merchant || c.fb.shortName(p.note) || p.note).slice(0, 200);
     // Fişle eşleşen satır yeni kayıt açmaz: fiş kaydı bankayla teyit edilir
-    const account = currentAccount();
-    try { localStorage.setItem("lastAccount", account); } catch {}
     const useReceipt = (p) => !p.transfer && p.match && p.useMatch;
     const usePlanned = (p) => !p.transfer && !useReceipt(p) && p.plan?.planned && p.usePlan;
     const toMatch = rows.filter(useReceipt);
@@ -325,7 +345,7 @@ export function setup(c) {
     const list = rows.filter((p) => !useReceipt(p) && !usePlanned(p)).map((p) => {
       const t = { type: p.transfer ? "transfer" : p.type, amount: p.amount, currency, categoryId: p.transfer ? cat.TRANSFER : p.categoryId,
         date: p.date, note: noteOf(p), bankNote: p.note.slice(0, 200), match: "bank", member, planned: false, source: "import" };
-      if (account) t.account = account;
+      if (p.account) t.account = p.account;
       // Düzenli gelir/gider (maaş, kira…) bu ay gerçekleşti: planlanan satır gerçek kayda dönüşür
       if (!p.transfer && p.plan?.recurring && p.usePlan) Object.assign(t, { recurringId: p.plan.recurring.id, occurrence: p.plan.occurrence });
       return t;
@@ -336,11 +356,11 @@ export function setup(c) {
     try {
       await Promise.all(toPlanned.map((p) => c.fb.updateTransaction(uid, p.plan.planned.id, {
         planned: false, date: p.date, amount: p.amount, bankNote: p.note.slice(0, 200), match: "bank", source: "import",
-        ...(p.changed ? { categoryId: p.categoryId } : {}), ...(account ? { account } : {}),
+        ...(p.changed ? { categoryId: p.categoryId } : {}), ...(p.account ? { account: p.account } : {}),
       })));
       if (pairs.length) await c.fb.setCategoryMany(uid, [...new Set(pairs)], cat.TRANSFER, "transfer");
       await Promise.all(toMatch.map((p) => {
-        const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, amount: p.amount, ...(account ? { account } : {}) };
+        const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, amount: p.amount, ...(p.account ? { account: p.account } : {}) };
         // Kullanıcı kategoriyi elle değiştirdiyse fişin bölünmesi kaldırılır
         if (p.changed) Object.assign(upd, { categoryId: p.categoryId, splits: c.fb.removeField() });
         if (member && !p.match.member) upd.member = member;

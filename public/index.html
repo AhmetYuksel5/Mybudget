@@ -434,12 +434,16 @@
     <form method="dialog" id="import-form">
       <h3>Ekstre yükle</h3>
       <p class="muted small">Bankanın verdiği <b>Excel / CSV</b> dosyasını ya da <b>PDF / fotoğraf</b> ekstreyi seç.
-        Excel/CSV telefonda okunur; PDF/fotoğraf yapay zeka ile okunur.</p>
+        Excel/CSV telefonda okunur; PDF/fotoğraf yapay zeka ile okunur.
+        Birden çok ekstreyi (banka hesabı + kartlar) aynı anda seçebilir ya da tek tek ekleyebilirsin: hepsi tek listede birleşir,
+        kart borcu ödemesi gibi hesaplar arası hareketler transfer olarak eşleşir, aynı hareket iki kez alınmaz.</p>
       <div class="pick-row">
-        <label class="btn pick">📁 Dosyalar / Drive<input type="file" class="import-input" accept=".csv,.xlsx,.xls,.pdf,text/csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
-        <label class="btn pick">🖼️ Fotoğraf<input type="file" class="import-input" accept="image/*" /></label>
+        <label class="btn pick">📁 Dosyalar / Drive<input type="file" class="import-input" multiple accept=".csv,.xlsx,.xls,.pdf,text/csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label>
+        <label class="btn pick">🖼️ Fotoğraf<input type="file" class="import-input" multiple accept="image/*" /></label>
       </div>
       <p class="muted small pick-hint">"Dosyalar / Drive" telefonun dosya seçicisini açar: İndirilenler, Google Drive, e-posta ekleri… (Drive görünmüyorsa seçicide ☰ menüsüne dokun.)</p>
+      <div id="import-files" class="rates"></div>
+      <datalist id="import-accounts"></datalist>
       <div id="import-mapping" hidden>
         <div class="rates">
           <label class="field"><span>Tarih sütunu</span><select id="map-date"></select></label>
@@ -455,7 +459,6 @@
         </label>
       </div>
       <div class="rates">
-        <label class="field"><span>Hesap / kart</span><input id="import-account" list="import-accounts" maxlength="40" placeholder="ör. Garanti hesap, Bonus kart" /><datalist id="import-accounts"></datalist></label>
         <label class="field"><span>Kim?</span><select id="import-member"></select></label>
         <label class="field"><span>Birim</span><select id="import-currency"><option>TRY</option><option>USD</option><option>EUR</option></select></label>
       </div>

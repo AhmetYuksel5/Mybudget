@@ -111,3 +111,57 @@ test("banka hareketi düzenli ödemenin bu ayki tekrarını ya da planlı kaydı
   assert.equal(cat.findPlannedFor({ type: "income", amount: 30000, date: "2026-12-14" }), null); // bu ay zaten gerçekleşmiş
   assert.equal(cat.findPlannedFor({ type: "expense", amount: 1215, date: "2026-12-19" }).planned.id, "p1"); // %2 içinde
 });
+
+test("banka hesabı + kart ekstresi birlikte yüklenince birleşir", () => {
+  state.merchantRules = {}; state.recurring = [];
+  state.allTx = [{ id: "f9", type: "expense", amount: 245.5, date: "2026-12-10", source: "receipt", store: "Migros", categoryId: "market" }];
+  const bank = [
+    { date: "2026-12-01", amount: 30000, type: "income", note: "MAAS ODEMESI YESIL TESIS" },
+    { date: "2026-12-05", amount: 15000, type: "expense", note: "KREDI KARTI ODEMESI 5528****1234" },
+    { date: "2026-12-06", amount: 2000, type: "expense", note: "ATM NAKIT CEKIM 1234 BEYOGLU" },
+    { date: "2026-12-08", amount: 5000, type: "expense", note: "FAST GIDEN - AHMET YUKSEL" },
+    { date: "2026-12-11", amount: 245.5, type: "expense", note: "MIGROS TICARET A.S. 4512 KADIKOY" },
+  ].map((r) => ({ ...r, account: "Garanti hesap", file: "hesap.xlsx" }));
+  const card = [
+    { date: "2026-12-05", amount: 15000, type: "income", note: "ODEMENIZ ICIN TESEKKUR EDERIZ" },
+    { date: "2026-12-07", amount: 180, type: "expense", note: "IYZICO/TRENDYOL.COM ISTANBUL" },
+    { date: "2026-12-08", amount: 5000, type: "income", note: "FAST GELEN AHMET YUKSEL" }, // kendi hesabından karta
+  ].map((r) => ({ ...r, account: "Bonus kart *1234", file: "kart.pdf" }));
+  const rows = cat.classifyRows([...bank, ...card]);
+  const by = (n) => rows.find((r) => r.note.startsWith(n));
+  assert.equal(by("KREDI KARTI").transfer, true);
+  assert.equal(by("ODEMENIZ").transfer, true);
+  assert.equal(by("ATM").transfer, true);
+  assert.equal(by("FAST GIDEN").transfer, true); // karşılığı karttaki FAST GELEN
+  assert.equal(by("FAST GELEN").transfer, true);
+  assert.equal(by("MIGROS").match.id, "f9"); // fişle tek kayıt
+  assert.equal(by("IYZICO").transfer, false);
+  assert.equal(by("MAAS").transfer, false);
+  assert.equal(rows.filter((r) => r.dup).length, 0);
+});
+
+test("aynı hesabın çakışan iki ekstresi ve özet satırları", () => {
+  state.allTx = [];
+  const a = { date: "2026-11-30", amount: 99, type: "expense", note: "NETFLIX.COM", account: "Bonus kart", file: "kasim.pdf" };
+  const rows = cat.classifyRows([a, { ...a, file: "aralik.pdf" }, { ...a, account: "Axess kart", file: "axess.pdf" }]);
+  assert.deepEqual(rows.map((r) => r.dup), [false, true, false]);
+  assert.equal(cat.isSummaryRow("ÖNCEKİ DÖNEM BORCU"), true);
+  assert.equal(cat.isSummaryRow("DEVIR BAKIYE"), true);
+  assert.equal(cat.isSummaryRow("Asgari Ödeme Tutarı"), true);
+  assert.equal(cat.isSummaryRow("MIGROS KADIKOY"), false);
+});
+
+test("hesap adı dosya adından ve başlıktan tahmin edilir", () => {
+  assert.equal(cat.guessAccount("Garanti_Bonus_Ekstre_Aralik.pdf"), "Garanti kart");
+  assert.equal(cat.guessAccount("hesap_hareketleri.xlsx", "T. IS BANKASI VADESIZ HESAP IBAN TR12"), "İş Bankası hesap");
+  assert.equal(cat.guessAccount("ekstre.pdf", "Yapı Kredi", "kredi kartı **** 4417"), "Yapı Kredi kart *4417");
+  assert.equal(cat.guessAccount("dosya.xlsx", "Tarih Açıklama Tutar"), "");
+});
+
+test("şirket adları kısaltılır", () => {
+  assert.equal(text.shortName("MIGROS TICARET A.S. 4512 KADIKOY ISTANBUL TR"), "Migros");
+  assert.equal(text.shortName("IYZICO/TRENDYOL.COM ISTANBUL TR"), "Trendyol");
+  assert.equal(text.shortName("ABC GIDA SAN. VE TIC. LTD. STI."), "Abc Gida");
+  assert.equal(text.shortName("GOOGLE *YouTube Premium"), "YouTube");
+  assert.equal(text.shortName("KREDI KARTI ODEMESI 5528****1234"), "Kredi Karti Odemesi");
+});
