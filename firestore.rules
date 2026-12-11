@@ -46,13 +46,16 @@ service cloud.firestore {
         allow create, update: if isOwner(uid) && validRecurring(request.resource.data);
       }
 
-      // Öğrenilmiş işyeri → kategori eşleşmeleri (kullanıcı bir kez düzeltince hatırlanır)
+      // Öğrenilmiş işyeri → kategori eşleşmeleri (kaydedilen her işlemden öğrenilir)
       match /merchantRules/{key} {
         allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid)
-          && request.resource.data.keys().hasOnly(['categoryId', 'name', 'updatedAt'])
-          && str(request.resource.data.categoryId, 64)
-          && (!('name' in request.resource.data) || str(request.resource.data.name, 100));
+        allow create, update: if isOwner(uid) && validRule(request.resource.data);
+      }
+
+      // Öğrenilmiş fiş ürünü → kategori eşleşmeleri
+      match /productRules/{key} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validRule(request.resource.data);
       }
 
       // Kategoriler (aylık bütçe limiti dahil)
@@ -70,9 +73,17 @@ service cloud.firestore {
       return v is string && v.matches('^[0-9]{4}-[0-9]{2}$');
     }
 
+    function validRule(d) {
+      return d.keys().hasOnly(['categoryId', 'name', 'count', 'updatedAt'])
+        && str(d.categoryId, 64)
+        && (!('name' in d) || str(d.name, 100))
+        && (!('count' in d) || (d.count is int && d.count >= 0));
+    }
+
     function validTx(d) {
       return d.keys().hasOnly(['type', 'amount', 'currency', 'categoryId', 'note', 'date', 'member', 'planned',
-                               'recurringId', 'occurrence', 'source', 'items', 'store', 'createdAt', 'updatedAt'])
+                               'recurringId', 'occurrence', 'source', 'items', 'store', 'splits', 'match',
+                               'bankNote', 'bankDate', 'createdAt', 'updatedAt'])
         && d.keys().hasAll(['type', 'amount', 'categoryId', 'date'])
         && d.type in ['income', 'expense']
         && d.amount is number && d.amount > 0 && d.amount < 1000000000
@@ -86,7 +97,13 @@ service cloud.firestore {
         && (!('occurrence' in d) || isMonth(d.occurrence))
         && (!('source' in d) || d.source in ['manual', 'import', 'receipt'])
         && (!('store' in d) || str(d.store, 100))
-        && (!('items' in d) || (d.items is list && d.items.size() <= 200));
+        && (!('items' in d) || (d.items is list && d.items.size() <= 200))
+        // Fiş kategorilere bölündüyse alt tutarlar: [{categoryId, amount}]
+        && (!('splits' in d) || (d.splits is list && d.splits.size() <= 20))
+        // Teyit durumu: yalnızca banka, yalnızca fiş, ya da ikisi eşleşmiş
+        && (!('match' in d) || d.match in ['bank', 'receipt', 'both'])
+        && (!('bankNote' in d) || str(d.bankNote, 200))
+        && (!('bankDate' in d) || isDate(d.bankDate));
     }
 
     function validRecurring(d) {

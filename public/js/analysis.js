@@ -47,9 +47,10 @@ export function compute() {
 
   // Kategoriler + önceki dönem
   const byCat = {};
-  exp.forEach((t) => (byCat[t.categoryId] = (byCat[t.categoryId] || 0) + amt(t)));
+  const add = (o, t) => ctx.helpers.txParts(t).forEach((p) => (o[p.categoryId] = (o[p.categoryId] || 0) + conv(p.amount, t.currency)));
+  exp.forEach((t) => add(byCat, t));
   const prevByCat = {};
-  prev.filter((t) => t.type === "expense").forEach((t) => (prevByCat[t.categoryId] = (prevByCat[t.categoryId] || 0) + amt(t)));
+  prev.filter((t) => t.type === "expense").forEach((t) => add(prevByCat, t));
   const cats = Object.entries(byCat).map(([id, v]) => ({ id, name: catById(id).name, icon: catById(id).icon, value: v, prev: prevByCat[id] || 0 }))
     .sort((a, b) => b.value - a.value);
 

@@ -8,9 +8,11 @@ import {
 import {
   initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, query, where,
-  orderBy, onSnapshot, serverTimestamp, writeBatch,
+  orderBy, onSnapshot, serverTimestamp, writeBatch, increment, deleteField,
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 import { firebaseConfig, AI_MODEL, RECAPTCHA_SITE_KEY } from "./firebase-config.js";
+import { merchantKey, productKey } from "./text.js";
+export { merchantKey, merchantWords, merchantName, productKey } from "./text.js";
 
 // Yerel geliştirme: localhost'ta ve ayar yoksa Firebase emülatörlerine bağlan (npm run serve).
 const useEmulator = ["localhost", "127.0.0.1"].includes(location.hostname) && !firebaseConfig.apiKey;
@@ -106,7 +108,7 @@ export async function deleteAccount(askPassword) {
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pass));
   }
   const uid = user.uid;
-  for (const col of [txCol(uid), recCol(uid), catCol(uid), ruleCol(uid)]) {
+  for (const col of [txCol(uid), recCol(uid), catCol(uid), ruleCol(uid), prodRuleCol(uid)]) {
     let snap = await getDocs(col);
     while (!snap.empty) {
       const batch = writeBatch(db);
@@ -125,6 +127,9 @@ const txCol = (uid) => collection(db, "users", uid, "transactions");
 const catCol = (uid) => collection(db, "users", uid, "categories");
 const recCol = (uid) => collection(db, "users", uid, "recurring");
 const ruleCol = (uid) => collection(db, "users", uid, "merchantRules");
+const prodRuleCol = (uid) => collection(db, "users", uid, "productRules");
+/** Bir alanı belgeden silmek için (ör. kategori elle değişince bölünmüş tutarlar) */
+export const removeField = () => deleteField();
 
 const DEFAULT_CATEGORIES = [
   { name: "Market", type: "expense", icon: "🛒", color: "#22c55e" },
@@ -210,37 +215,27 @@ export const updateRecurring = (uid, id, data) => updateDoc(doc(recCol(uid), id)
 export const deleteRecurring = (uid, id) => deleteDoc(doc(recCol(uid), id));
 
 // ---------- Öğrenilmiş işyeri → kategori kuralları ----------
-/** "MIGROS KADIKOY 3423 ISTANBUL" -> "migros kadikoy" */
-export function merchantKey(text) {
-  // Ekstreler genelde büyük harf ASCII'dir ("NETFLIX"); Türkçe I/İ farkını yok say
-  return String(text || "").replace(/İ/g, "i").replace(/I/g, "i").toLocaleLowerCase("tr")
-    .replace(/[^a-z0-9çğıöşü]+/gi, " ").trim()
-    .split(" ").filter((w) => w.length > 1 && !/^\d+$/.test(w)).slice(0, 2).join(" ").slice(0, 60);
-}
-
-// Bilinen zincirler: ekstre satırı ve fiş aynı isimde gruplansın
-const CHAINS = {
-  migros: "Migros", macrocenter: "Macrocenter", bim: "BİM", a101: "A101", sok: "ŞOK", "şok": "ŞOK",
-  carrefour: "CarrefourSA", carrefoursa: "CarrefourSA", metro: "Metro", file: "File", hakmar: "Hakmar",
-  getir: "Getir", trendyol: "Trendyol", hepsiburada: "Hepsiburada", amazon: "Amazon", yemeksepeti: "Yemeksepeti",
-  netflix: "Netflix", spotify: "Spotify", youtube: "YouTube", apple: "Apple", google: "Google", shell: "Shell",
-  opet: "Opet", bp: "BP", total: "Total", starbucks: "Starbucks", ikea: "IKEA", teknosa: "Teknosa",
-  turkcell: "Turkcell", vodafone: "Vodafone", enerjisa: "Enerjisa", igdas: "İGDAŞ", iski: "İSKİ", lcw: "LC Waikiki",
-};
-/** Okunur işyeri adı: bilinen zincir ya da ilk iki kelime */
-export function merchantName(text) {
-  const key = merchantKey(text);
-  if (!key) return "";
-  const first = key.split(" ")[0];
-  if (CHAINS[first]) return CHAINS[first];
-  return key.replace(/(^|\s)\S/g, (c) => c.toLocaleUpperCase("tr"));
-}
 export const watchMerchantRules = (uid, cb) =>
   onSnapshot(ruleCol(uid), (s) => cb(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))));
-export function saveMerchantRule(uid, text, categoryId) {
+/** İşyeri → kategori kuralını öğrenir. Aynı kategori tekrar onaylandıkça sayaç artar, farklıysa kural değişir. */
+export function saveMerchantRule(uid, text, categoryId, current) {
   const key = merchantKey(text);
-  if (!key) return Promise.resolve();
-  return setDoc(doc(ruleCol(uid), key), { categoryId, name: String(text).slice(0, 100), updatedAt: serverTimestamp() });
+  if (!key || !categoryId) return Promise.resolve();
+  return saveRule(ruleCol(uid), key, text, categoryId, current);
+}
+function saveRule(col, key, text, categoryId, current) {
+  const same = current && current.categoryId === categoryId;
+  return setDoc(doc(col, key.replace(/\//g, " ")), {
+    categoryId, name: String(text).slice(0, 100),
+    count: same ? increment(1) : 1, updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+export const watchProductRules = (uid, cb) =>
+  onSnapshot(prodRuleCol(uid), (s) => cb(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))));
+export function saveProductRule(uid, name, categoryId, current) {
+  const key = productKey(name);
+  if (!key || !categoryId) return Promise.resolve();
+  return saveRule(prodRuleCol(uid), key, name, categoryId, current);
 }
 
 /** Fiş kalemleri için ürün grupları (analizde kullanılır) */
@@ -273,7 +268,7 @@ async function askGemini(prompt, file, schemaFn) {
 }
 
 /** Fiş fotoğrafından mağaza, tarih, ürünler ve toplamı çıkarır. */
-export const scanReceipt = (file) => askGemini(
+export const scanReceipt = (file, expenseCats = []) => askGemini(
   `Bu bir Türkiye'den alışveriş fişi/faturası. Mağaza adını, tarihi (YYYY-MM-DD), genel toplamı (TL) ve her ürün satırını çıkar.
 Ürün adlarını fişte yazdığı gibi ama okunur şekilde yaz (name); miktarı (adet ya da kg) ve birim fiyatı ve satır toplamını ver.
 İndirimleri ayrı ürün olarak değil, ilgili ürünün satır toplamına yansıtarak yaz. Okuyamadığın alanı boş bırak.
@@ -282,17 +277,21 @@ Her ürün için ayrıca:
   (örn. "SEK SUT 1LT YAGLI" -> "Süt tam yağlı 1 L", "YUMURTA 30LU L" -> "Yumurta 30'lu", "DOMATES KG" -> "Domates"). Marka yazma.
 - brand: marka (varsa, yoksa boş)
 - group: şu gruplardan biri: ${PRODUCT_GROUPS.join(", ")}
-- chain: mağazanın zincir adı (Migros, A101, BİM, ŞOK, CarrefourSA, Macrocenter, Metro, File, Hakmar... yoksa mağaza adı)`,
+- chain: mağazanın zincir adı (Migros, A101, BİM, ŞOK, CarrefourSA, Macrocenter, Metro, File, Hakmar... yoksa mağaza adı)
+- category: ürünün bütçe kategorisi, şunlardan biri: ${expenseCats.join(", ") || "Diğer"}
+  (aynı fişte farklı kategoriler olabilir; örn. marketten alınan deterjan ile süt farklı kategorilerde olabilir)
+- cardLast4: fişte kartın son 4 hanesi yazıyorsa (örn. "****1234") o 4 hane, yoksa boş`,
   file,
   (S) => S.object({
     properties: {
       store: S.string(), chain: S.string(), date: S.string(), total: S.number(),
       items: S.array({ items: S.object({ properties: {
         name: S.string(), product: S.string(), brand: S.string(), group: S.enumString({ enum: PRODUCT_GROUPS }),
-        qty: S.number(), unit: S.string(), unitPrice: S.number(), total: S.number(),
-      }, optionalProperties: ["unit", "unitPrice", "qty", "brand"] }) }),
+        qty: S.number(), unit: S.string(), unitPrice: S.number(), total: S.number(), category: S.string(),
+      }, optionalProperties: ["unit", "unitPrice", "qty", "brand", "category"] }) }),
+      cardLast4: S.string(),
     },
-    optionalProperties: ["date", "store", "chain"],
+    optionalProperties: ["date", "store", "chain", "cardLast4"],
   }),
 );
 

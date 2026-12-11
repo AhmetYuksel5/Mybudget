@@ -1,4 +1,5 @@
 // My Budget — ana uygulama mantığı
+import * as cat from "./categorize.js";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -20,11 +21,14 @@ const state = {
   transactions: [], // seçili aydaki işlemler
   recurring: [],
   merchantRules: {},
+  productRules: {},
+  rulesLoaded: false,
   month: monthKey(new Date()), // "YYYY-MM"
   view: "dashboard",
   editingId: null,
 };
 let unsub = [];
+cat.init({ fb, state });
 
 // ---------- Yardımcılar ----------
 function esc(s) {
@@ -205,13 +209,15 @@ fb.watchAuth(async (user) => {
     render();
   }));
   $("#an-ai-out").innerHTML = "";
-  unsub.push(fb.watchMerchantRules(user.uid, (r) => (state.merchantRules = r)));
+  unsub.push(fb.watchMerchantRules(user.uid, (r) => { state.merchantRules = r; state.rulesLoaded = true; cat.bootstrapRules(); }));
+  unsub.push(fb.watchProductRules(user.uid, (r) => (state.productRules = r)));
   unsub.push(fb.watchRecurring(user.uid, (r) => {
     state.recurring = r;
     render();
   }));
   unsub.push(fb.watchAllTransactions(user.uid, (txs) => {
     state.allTx = txs;
+    cat.bootstrapRules();
     render();
   }));
   subscribeMonth();
@@ -277,12 +283,20 @@ function render() {
 
 const emptyLi = (msg) => `<li class="empty">${esc(msg)}</li>`;
 
+/** Teyit rozeti: banka+fiş eşleşmiş, yalnızca banka, yalnızca fiş (büyük ihtimalle nakit) */
+function matchTag(t) {
+  if (t.match === "both") return '<span class="tag ok">banka+fiş</span>';
+  if (t.source === "receipt") return '<span class="tag">sadece fiş</span>';
+  if (t.source === "import") return '<span class="tag">ekstre</span>';
+  return "";
+}
+
 function txItem(t) {
   const c = catById(t.categoryId);
   const sign = t.type === "income" ? "+" : "−";
   return `<li class="tx" data-id="${esc(t.id)}">
     <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
-    <span class="tx-main"><strong>${esc(t.store || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${t.source === "import" ? '<span class="tag">ekstre</span>' : ""}</strong>
+    <span class="tx-main"><strong>${esc(t.store || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
       <small>${esc(fmtDate(t.date))}${t.member ? " · " + esc(t.member) : ""}${t.note ? " · " + esc(t.note) : ""}</small></span>
     <span class="tx-amt ${t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
   </li>`;
@@ -298,7 +312,8 @@ function bar(label, icon, color, value, total, extra = "") {
 
 function renderBreakdown(total) {
   const by = {};
-  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) => (by[t.categoryId] = (by[t.categoryId] || 0) + conv(t.amount, t.currency)));
+  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) =>
+    cat.txParts(t).forEach((p) => (by[p.categoryId] = (by[p.categoryId] || 0) + conv(p.amount, t.currency))));
   const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
   $("#cat-breakdown").innerHTML = rows.length
     ? rows.map(([id, v]) => {
@@ -322,7 +337,7 @@ function renderTxList() {
   const list = state.transactions.filter((t) => {
     if (type && t.type !== type) return false;
     if (!q) return true;
-    const hay = `${catById(t.categoryId).name} ${t.note || ""} ${t.member || ""}`.toLocaleLowerCase("tr");
+    const hay = `${cat.txParts(t).map((p) => catById(p.categoryId).name).join(" ")} ${t.store || ""} ${t.note || ""} ${t.member || ""}`.toLocaleLowerCase("tr");
     return hay.includes(q);
   });
   $("#tx-list").innerHTML = list.map(txItem).join("") || emptyLi("Kayıt bulunamadı.");
@@ -332,7 +347,8 @@ $("#type-filter").addEventListener("change", renderTxList);
 
 function renderBudget() {
   const spent = {};
-  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) => (spent[t.categoryId] = (spent[t.categoryId] || 0) + conv(t.amount, t.currency)));
+  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) =>
+    cat.txParts(t).forEach((p) => (spent[p.categoryId] = (spent[p.categoryId] || 0) + conv(p.amount, t.currency))));
   const cats = state.categories.filter((c) => c.type === "expense");
   $("#budget-list").innerHTML = cats.map((c) => {
     const s = spent[c.id] || 0;
@@ -630,6 +646,7 @@ function fillCategoryOptions(type, selected) {
 }
 
 let virtualCtx = null; // düzenli ödemeden açılan form: { r, occ }
+let catTouched = false; // kullanıcı kategoriyi kendisi seçtiyse otomatik tahmin üzerine yazmaz
 
 function openTx(tx = null, opts = {}) {
   virtualCtx = opts.virtual || null;
@@ -642,6 +659,7 @@ function openTx(tx = null, opts = {}) {
   const type = tx?.type || "expense";
   txForm.type.value = type;
   fillCategoryOptions(type, tx?.categoryId);
+  catTouched = !!tx;
   txForm.amount.value = tx ? String(tx.amount).replace(".", ",") : "";
   txForm.currency.value = tx?.currency || "TRY";
   const defaultDate = inPeriod(todayStr(), state.month) ? todayStr() : periodRange(state.month).start;
@@ -659,7 +677,10 @@ function openTx(tx = null, opts = {}) {
     members.map((m) => `<option ${m === tx?.member ? "selected" : ""}>${esc(m)}</option>`).join("");
   const items = tx?.items || [];
   $("#tx-items").hidden = items.length === 0;
-  $("#tx-items").innerHTML = items.length ? `<b>Fiş kalemleri</b>${itemsTable(items)}` : "";
+  const splitInfo = tx?.splits?.length ? `<p class="small"><b>Kategorilere dağılım:</b> ${tx.splits.map((p) => { const k = catById(p.categoryId); return `${esc(k.icon || "")} ${esc(k.name)} ${esc(money(p.amount, tx.currency || "TRY"))}`; }).join(" · ")}<br><small class="muted">Kategoriyi değiştirirsen tamamı seçtiğin kategoriye geçer.</small></p>` : "";
+  const matchInfo = tx?.match === "both" ? `<p class="small">🏦🧾 Banka ve fiş eşleşti${tx.bankNote ? `: ${esc(tx.bankNote)}` : ""}${tx.bankDate ? ` · ${esc(fmtDate(tx.bankDate))}` : ""}</p>`
+    : tx?.source === "receipt" ? `<p class="small muted">Yalnızca fiş var; ekstre yüklenince bankayla eşleşir. Eşleşmezse nakit harcamadır.</p>` : "";
+  $("#tx-items").innerHTML = matchInfo + splitInfo + (items.length ? `<b>Fiş kalemleri</b>${itemsTable(items)}` : "");
   $("#tx-form").querySelector('[value="save"]').textContent = virtualCtx ? "Gerçekleşti olarak kaydet" : "Kaydet";
   dlg.showModal();
   if (!tx) setTimeout(() => txForm.amount.focus(), 50);
@@ -673,12 +694,19 @@ function openVirtual(r, occ) {
 
 function itemsTable(items) {
   return `<table class="ledger"><tr><th>Ürün</th><th class="num">Miktar</th><th class="num">Birim</th><th class="num">Tutar</th></tr>${
-    items.map((i) => `<tr><td class="desc">${esc(i.product || i.name)}<br><small class="muted">${esc(i.group || "")}${i.brand ? " · " + esc(i.brand) : ""}${i.product && i.product !== i.name ? " · " + esc(i.name) : ""}</small></td><td class="num">${i.qty ?? ""} ${esc(i.unit || "")}</td>
+    items.map((i) => `<tr><td class="desc">${esc(i.product || i.name)}<br><small class="muted">${i.categoryId ? esc(catById(i.categoryId).name) + " · " : ""}${esc(i.group || "")}${i.brand ? " · " + esc(i.brand) : ""}${i.product && i.product !== i.name ? " · " + esc(i.name) : ""}</small></td><td class="num">${i.qty ?? ""} ${esc(i.unit || "")}</td>
       <td class="num">${i.unitPrice != null ? num(i.unitPrice) : ""}</td><td class="num">${i.total != null ? num(i.total) : ""}</td></tr>`).join("")
   }</table>`;
 }
 
 $$('input[name="type"]', txForm).forEach((r) => r.addEventListener("change", () => fillCategoryOptions(txForm.type.value)));
+txForm.categoryId.addEventListener("change", () => (catTouched = true));
+// Açıklama yazılınca öğrenilmiş kurala ya da sözlüğe göre kategori otomatik seçilir
+txForm.note.addEventListener("input", () => {
+  if (catTouched) return;
+  const m = cat.merchantCategory(txForm.note.value, txForm.type.value);
+  if (m.id) txForm.categoryId.value = m.id;
+});
 txForm.repeat.addEventListener("change", () => ($("#end-month-field").hidden = !txForm.repeat.checked));
 $("#add-btn").addEventListener("click", () => openTx());
 $("#tx-cancel").addEventListener("click", () => dlg.close());
@@ -720,13 +748,23 @@ txForm.addEventListener("submit", async (e) => {
     p = fb.addTransaction(uid, { ...data, planned: false, recurringId: virtualCtx.r.id, occurrence: virtualCtx.occ, source: "manual" });
     toast("Gerçekleşti olarak kaydedildi");
   } else if (state.editingId) {
-    p = fb.updateTransaction(uid, state.editingId, data);
     const old = state.allTx.find((t) => t.id === state.editingId);
-    if (old && old.categoryId !== data.categoryId && (old.source === "import" || old.source === "receipt"))
-      fb.saveMerchantRule(uid, old.store || old.note, data.categoryId).catch(console.error); // bir dahakine hatırla
+    // Kategori elle değişince fişin kategori bölünmesi kalkar ve işyeri yeni kategoriyi öğrenir
+    if (old && old.categoryId !== data.categoryId) {
+      if (old.splits) data.splits = fb.removeField();
+      cat.learnMerchant(old.store || old.bankNote || old.note, data.categoryId);
+    }
+    // Tutar değiştiyse kategori payları yeni tutara oranlanır
+    else if (old?.splits?.length && Math.abs(old.amount - amount) >= 0.01) {
+      const parts = old.splits.map((p) => ({ categoryId: p.categoryId, amount: Math.round((p.amount / old.amount) * amount * 100) / 100 }));
+      parts[0].amount = Math.round((parts[0].amount + amount - parts.reduce((x, p) => x + p.amount, 0)) * 100) / 100;
+      data.splits = parts;
+    }
+    p = fb.updateTransaction(uid, state.editingId, data);
     toast("Güncellendi");
   } else {
     p = fb.addTransaction(uid, { ...data, source: "manual" });
+    if (data.note && !data.planned) cat.learnMerchant(data.note, data.categoryId); // elle girilenden de öğren
     toast("Eklendi");
   }
   dlg.close();
@@ -775,7 +813,7 @@ $("#export-btn").addEventListener("click", async () => {
 });
 
 // ---------- PWA ----------
-const helpers = { $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
+const helpers = { txParts: cat.txParts, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));
 let analysis = null;
 import("./analysis.js").then((m) => { m.setup({ fb, state, helpers }); analysis = m; render(); });

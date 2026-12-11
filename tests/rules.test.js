@@ -88,3 +88,17 @@ test("ay başlangıç günü 1-28 arası olmalı", async () => {
   await assertFails(setDoc(doc(db, "users/ali"), { periodStartDay: 31 }));
   await assertFails(setDoc(doc(db, "users/ali"), { periodStartDay: "15" }));
 });
+
+test("fiş-ekstre eşleşmesi, bölünmüş tutarlar ve öğrenme sayacı", async () => {
+  const db = as("ali");
+  await assertSucceeds(setDoc(doc(db, "users/ali/transactions/m1"), { ...tx, source: "receipt", match: "both",
+    bankNote: "MIGROS 4512 KADIKOY", bankDate: "2026-12-02",
+    splits: [{ categoryId: "c1", amount: 100 }, { categoryId: "c2", amount: 25.5 }] }));
+  await assertFails(setDoc(doc(db, "users/ali/transactions/m2"), { ...tx, match: "belki" }));
+  await assertFails(setDoc(doc(db, "users/ali/transactions/m3"), { ...tx, bankDate: "2 Aralık" }));
+  await assertSucceeds(setDoc(doc(db, "users/ali/merchantRules/migros"), { categoryId: "c1", name: "MIGROS", count: 3 }));
+  await assertFails(setDoc(doc(db, "users/ali/merchantRules/x"), { categoryId: "c1", count: -1 }));
+  await assertSucceeds(setDoc(doc(db, "users/ali/productRules/sut tam yagli 1 l"), { categoryId: "c1", name: "Süt tam yağlı 1 L", count: 1 }));
+  await assertFails(setDoc(doc(db, "users/ali/productRules/x"), { categoryId: "c1", hack: true }));
+  await assertFails(getDoc(doc(as("veli"), "users/ali/productRules/sut tam yagli 1 l")));
+});
