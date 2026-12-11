@@ -22,6 +22,7 @@ const KEYWORDS = [
   [/sinema|cinema|tiyatro|biletix|steam|playstation|oyun|eğlence/i, "Eğlence"],
   [/kira|aidat|site yönetim/i, "Kira / Aidat"],
   [/maaş|maas|ücret|salary/i, "Maaş"],
+  [/harc[ıi]rah|yolluk|gündelik|gundelik/i, "Harcırah"],
 ];
 
 // Fiş ürün grubu → olası kategori adları (kullanıcının kategorileri arasında ilk bulunan)
@@ -31,7 +32,8 @@ const GROUP_CATS = {
   "Alkol-Tütün": ["Alkol-Tütün", "Sigara", "Market"],
 };
 
-export const TRANSFER = "transfer"; // transfer işlemlerinin sabit kategori kimliği
+export const TRANSFER = "transfer";
+export const WORK = "work"; // iş avansı / iş harcaması: hiçbir hesaba katılmaz (dir: "in" avans, "out" harcama) // transfer işlemlerinin sabit kategori kimliği
 // Harcama ya da gelir olmayan para hareketleri: kart borcu ödemesi, kendi hesapların arası, nakit çekim, yatırım
 const TRANSFER_RE = /kredi ?kart[ıi]?(n[ıi]n)? ?(borc|borç)?[uü]? ?(ode|öde)|kart (ode|öde)m|kk ?(ode|öde)|(ode|öde)me.{0,12}(tesekkur|teşekkür)|hesaplar ?aras[ıi]|virman|kendi hesab|\batm\b|nakit (cek|çek)|para (cek|çek)|bankamatik|vadeli hesab|yat[ıi]r[ıi]m hesab|(doviz|döviz) (al|sat)|kart borcu/i;
 export const isTransferText = (text) => TRANSFER_RE.test(String(text || "").replace(/İ/g, "I").replace(/ı/g, "i"));
@@ -145,7 +147,7 @@ function pick(cands) {
 export function findReceiptFor(row, used = new Set()) {
   if (row.type !== "expense") return null;
   return pick(ctx.state.allTx
-    .filter((t) => t.type === "expense" && !t.planned && t.source === "receipt" && t.match !== "both" && !used.has(t.id))
+    .filter((t) => (t.type === "expense" || (t.type === WORK && t.dir === "out")) && !t.planned && t.source === "receipt" && t.match !== "both" && !used.has(t.id))
     .map((t) => ({ t, score: score(row.amount, row.date, row.note, t, t.store || t.note) }))
     .filter((c) => c.score >= 0));
 }
@@ -153,7 +155,7 @@ export function findReceiptFor(row, used = new Set()) {
 /** Okunan fiş için daha önce içe aktarılmış (henüz fişi olmayan) banka hareketini bulur */
 export function findBankFor(rec) {
   return pick(ctx.state.allTx
-    .filter((t) => t.type === "expense" && !t.planned && t.source === "import" && t.match !== "both" && !t.items?.length)
+    .filter((t) => (t.type === "expense" || (t.type === WORK && t.dir === "out")) && !t.planned && t.source === "import" && t.match !== "both" && !t.items?.length)
     .map((t) => ({ t, score: score(rec.total, rec.date, rec.store, t, t.bankNote || t.note) }))
     .filter((c) => c.score >= 0));
 }
@@ -180,7 +182,7 @@ export function bootstrapRules() {
   bootstrapped = true;
   const rules = ctx.state.merchantRules || {};
   const tally = new Map(); // key -> {text, cats: Map(catId -> n)}
-  ctx.state.allTx.filter((t) => !t.planned && !t.recurringId && (t.store || t.note) && !t.splits).forEach((t) => {
+  ctx.state.allTx.filter((t) => t.type !== WORK && !t.planned && !t.recurringId && (t.store || t.note) && !t.splits).forEach((t) => {
     for (const text of [t.store, t.bankNote, t.source === "manual" ? null : t.note]) {
       const key = ctx.fb.merchantKey(text);
       if (!key || rules[key]) continue;
@@ -275,7 +277,7 @@ export function guessAccount(...texts) {
 export function classifyRows(rows) {
   const imported = new Map(); // "tarih|tutar|tür" -> hesap adları
   ctx.state.allTx.filter((t) => t.source === "import" || t.match === "both").forEach((t) => {
-    for (const ty of t.type === TRANSFER ? ["expense", "income"] : [t.type]) {
+    for (const ty of t.type === TRANSFER ? ["expense", "income"] : t.type === WORK ? [t.dir === "in" ? "income" : "expense"] : [t.type]) {
       const k = `${t.bankDate || t.date}|${t.amount}|${ty}`;
       (imported.get(k) || imported.set(k, new Set()).get(k)).add(t.account || "");
     }

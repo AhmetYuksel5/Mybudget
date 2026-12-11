@@ -150,6 +150,11 @@
           <div id="cat-breakdown" class="breakdown"></div>
         </div>
 
+        <div class="card" id="work-card" hidden>
+          <h3>💼 İş avansı</h3>
+          <p class="muted small">Bu kayıtlar gelir, gider, bakiye ve bütçeye katılmaz.</p>
+          <div id="work-summary"></div>
+        </div>
         <div class="card" id="member-card" hidden>
           <h3>Kişiye göre giderler</h3>
           <div id="member-breakdown" class="breakdown"></div>
@@ -412,6 +417,7 @@
       <label class="field" id="tx-member-field"><span>Kim?</span><select name="member"></select></label>
       <label class="field"><span>Açıklama / not</span><input name="note" maxlength="200" /></label>
       <label class="check" id="planned-field"><input type="checkbox" name="planned" /> Planlanan (henüz gerçekleşmedi)</label>
+      <label class="check" id="work-field"><input type="checkbox" name="work" /> 💼 İş avansı / iş harcaması <small class="muted">(hiçbir hesaba katılmaz; Gelir = avans alındı, Gider = işe harcandı)</small></label>
       <div id="repeat-field">
         <label class="check"><input type="checkbox" name="repeat" /> Her ay tekrarla (maaş, kira, taksit…)</label>
         <label class="field" id="end-month-field" hidden><span>Son ay (boş = süresiz)</span><input name="endMonth" type="month" /></label>

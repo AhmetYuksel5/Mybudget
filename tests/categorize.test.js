@@ -165,3 +165,13 @@ test("şirket adları kısaltılır", () => {
   assert.equal(text.shortName("GOOGLE *YouTube Premium"), "YouTube");
   assert.equal(text.shortName("KREDI KARTI ODEMESI 5528****1234"), "Kredi Karti Odemesi");
 });
+
+test("iş harcaması fişi bankayla eşleşir, iş kayıtları tekrar kontrolünde yönüyle sayılır", () => {
+  state.allTx = [
+    { id: "w1", type: "work", dir: "out", amount: 850, date: "2026-12-15", source: "receipt", store: "Koçtaş", categoryId: "work" },
+    { id: "w2", type: "work", dir: "in", amount: 10000, date: "2026-12-14", source: "import", account: "Garanti hesap", note: "IS AVANSI" },
+  ];
+  assert.equal(cat.findReceiptFor({ type: "expense", amount: 850, date: "2026-12-16", note: "KOCTAS BURSA" }).tx.id, "w1");
+  const rows = cat.classifyRows([{ date: "2026-12-14", amount: 10000, type: "income", note: "IS AVANSI", account: "Garanti hesap", file: "h.xlsx" }]);
+  assert.equal(rows[0].dup, true);
+});

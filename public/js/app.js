@@ -88,7 +88,7 @@ function conv(amount, cur = "TRY") {
   return r ? tl / r : 0;
 }
 // Transfer (kart borcu ödemesi, hesaplar arası, nakit çekim) bakiyeyi değiştirmez: para yalnızca yer değiştirir
-const signed = (t) => (t.type === "transfer" ? 0 : t.type === "income" ? 1 : -1) * conv(t.amount, t.currency);
+const signed = (t) => (t.type === "transfer" || t.type === "work" ? 0 : t.type === "income" ? 1 : -1) * conv(t.amount, t.currency);
 const daysIn = (month) => { const [y, m] = month.split("-").map(Number); return new Date(y, m, 0).getDate(); };
 function parseAmount(v) {
   // "1.234,56" veya "1234.56" ya da "1234,5" kabul et
@@ -110,7 +110,8 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove("show"), 2500);
 }
 const TRANSFER_CAT = { id: "transfer", name: "Transfer", icon: "↔", color: "#64748b" };
-const catById = (id) => (id === "transfer" ? TRANSFER_CAT : state.categories.find((c) => c.id === id)) || { name: "Silinmiş kategori", icon: "❔", color: "#94a3b8" };
+const WORK_CAT = { id: "work", name: "İş (hesaba katılmaz)", icon: "💼", color: "#78716c" };
+const catById = (id) => (id === "transfer" ? TRANSFER_CAT : id === "work" ? WORK_CAT : state.categories.find((c) => c.id === id)) || { name: "Silinmiş kategori", icon: "❔", color: "#94a3b8" };
 
 const AUTH_ERRORS = {
   "auth/invalid-email": "Geçersiz e-posta adresi.",
@@ -451,6 +452,7 @@ function render() {
 
   renderBreakdown(expense);
   renderMembers(expense);
+  renderWork();
   $("#recent-list").innerHTML = state.transactions.filter((t) => !t.planned).slice(0, 5).map(txItem).join("") || emptyLi("Bu ay henüz işlem yok. + ile ekle.");
   renderTxList();
   renderBudget();
@@ -467,6 +469,7 @@ const emptyLi = (msg) => `<li class="empty">${esc(msg)}</li>`;
 function matchTag(t) {
   if (t.match === "both") return '<span class="tag ok">banka+fiş</span>';
   if (t.source === "receipt") return '<span class="tag">sadece fiş</span>';
+  if (t.type === "work") return `<span class="tag">💼 iş ${t.dir === "in" ? "avansı" : "harcaması"}</span>`;
   if (t.type === "transfer") return `<span class="tag">transfer${t.account ? " · " + esc(t.account) : ""}</span>`;
   if (t.source === "import") return `<span class="tag">${esc(t.account || "ekstre")}</span>`;
   return "";
@@ -482,12 +485,12 @@ function txName(t) {
 function txItem(t) {
   const c = catById(t.categoryId);
   const name = txName(t);
-  const sign = t.type === "income" ? "+" : t.type === "transfer" ? "↔ " : "−";
+  const sign = t.type === "income" || (t.type === "work" && t.dir === "in") ? "+" : t.type === "transfer" ? "↔ " : "−";
   return `<li class="tx" data-id="${esc(t.id)}">
     <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
     <span class="tx-main"><strong>${esc(name || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
       <small>${esc(fmtDate(t.date))}${name ? " · " + esc(t.splits?.length ? t.splits.map((p) => catById(p.categoryId).name).join(" + ") : c.name) : ""}${t.member ? " · " + esc(t.member) : ""}${t.note && t.note !== name && t.source !== "import" ? " · " + esc(t.note) : ""}</small></span>
-    <span class="tx-amt ${t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
+    <span class="tx-amt ${t.type === "work" ? "work" : t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
   </li>`;
 }
 
@@ -510,6 +513,22 @@ function renderBreakdown(total) {
         return bar(c.name, c.icon, c.color, v, total, ` <small class="muted">%${Math.round((v / total) * 100)}</small>`);
       }).join("")
     : `<p class="muted small">Bu ay gider yok.</p>`;
+}
+
+/** İş avansı özeti: alınan − harcanan = kalan (iade edilecek) ya da eksi ise şirketten alacak */
+function renderWork() {
+  const all = state.allTx.filter((t) => t.type === "work" && !t.planned);
+  $("#work-card").hidden = all.length === 0;
+  if (!all.length) return;
+  const sum = (list, dir) => list.filter((t) => t.dir === dir).reduce((a, t) => a + conv(t.amount, t.currency), 0);
+  const cur = state.transactions.filter((t) => t.type === "work" && !t.planned);
+  const inAll = sum(all, "in"), outAll = sum(all, "out"), left = inAll - outAll;
+  $("#work-summary").innerHTML = `<table class="ledger">
+    <tr><th></th><th class="num">Bu dönem</th><th class="num">Toplam</th></tr>
+    <tr><td>Alınan avans</td><td class="num in">${esc(money(sum(cur, "in")))}</td><td class="num in">${esc(money(inAll))}</td></tr>
+    <tr><td>İşe harcanan</td><td class="num out">${esc(money(sum(cur, "out")))}</td><td class="num out">${esc(money(outAll))}</td></tr>
+    <tr><td><b>${left >= 0 ? "Elde kalan (iade / sonraki işe)" : "Cepten konan (şirketten alacak)"}</b></td><td></td><td class="num"><b>${esc(money(Math.abs(left)))}</b></td></tr>
+  </table>`;
 }
 
 function renderMembers(total) {
@@ -714,7 +733,7 @@ $("#save-opening").addEventListener("click", async () => {
 // ---------- Hareket dökümü (Excel tarzı, yürüyen bakiye) ----------
 /** Belirli ay aralığı için tüm hareketleri (gerçek + düzenli ödemelerden üretilen sanal) döndürür. */
 function buildEvents(untilMonth) {
-  const events = state.allTx.filter((t) => t.type !== "transfer").map((t) => ({ ...t, kind: "tx" }));
+  const events = state.allTx.filter((t) => t.type !== "transfer" && t.type !== "work").map((t) => ({ ...t, kind: "tx" }));
   const cur = periodRange(periodOf(todayStr())).start.slice(0, 7);
   for (const r of state.recurring) {
     // Sanal satırlar yalnızca bu aydan itibaren üretilir; geçmiş aylar gerçek kayıtlardan gelir.
@@ -869,11 +888,17 @@ const dlg = $("#tx-dialog");
 const txForm = $("#tx-form");
 
 function fillCategoryOptions(type, selected) {
-  // Transferin kategorisi yok; tekrarlama da anlamsız
-  const tr = type === "transfer";
+  // Transferin ve iş avansı/harcamasının kategorisi yok; tekrarlama da anlamsız
+  $("#work-field").hidden = type === "transfer";
+  const tr = type === "transfer" || (txForm.work.checked && type !== "transfer");
   txForm.categoryId.closest(".field").hidden = tr;
   $("#repeat-field").hidden = tr || !!state.editingId || !!virtualCtx;
-  if (tr) { txForm.categoryId.innerHTML = `<option value="transfer" selected>↔ Transfer</option>`; lastCat = "transfer"; return; }
+  if (tr) {
+    const w = type !== "transfer";
+    txForm.categoryId.innerHTML = w ? `<option value="work" selected>💼 İş</option>` : `<option value="transfer" selected>↔ Transfer</option>`;
+    lastCat = txForm.categoryId.value;
+    return;
+  }
   const cats = state.categories.filter((c) => c.type === type);
   txForm.categoryId.innerHTML = cats.map((c) =>
     `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("") + newCatOption;
@@ -892,8 +917,10 @@ function openTx(tx = null, opts = {}) {
   $("#tx-skip").hidden = !virtualCtx;
   $("#tx-stop").hidden = !virtualCtx;
   $("#tx-error").textContent = "";
-  const type = tx?.type || "expense";
+  const isWork = tx?.type === "work";
+  const type = isWork ? (tx.dir === "in" ? "income" : "expense") : tx?.type || "expense";
   txForm.type.value = type;
+  txForm.work.checked = isWork;
   fillCategoryOptions(type, tx?.categoryId);
   catTouched = !!tx;
   txForm.amount.value = tx ? String(tx.amount).replace(".", ",") : "";
@@ -941,6 +968,7 @@ function itemsTable(items) {
 }
 
 $$('input[name="type"]', txForm).forEach((r) => r.addEventListener("change", () => fillCategoryOptions(txForm.type.value)));
+txForm.work.addEventListener("change", () => fillCategoryOptions(txForm.type.value, state.allTx.find((t) => t.id === state.editingId)?.categoryId));
 txForm.categoryId.addEventListener("change", async () => {
   catTouched = true;
   if (txForm.categoryId.value !== NEW_CAT) return (lastCat = txForm.categoryId.value);
@@ -950,7 +978,7 @@ txForm.categoryId.addEventListener("change", async () => {
 // Açıklama yazılınca öğrenilmiş kurala ya da sözlüğe göre kategori otomatik seçilir
 txForm.note.addEventListener("input", () => {
   if (catTouched) return;
-  if (txForm.type.value === "transfer") return;
+  if (txForm.type.value === "transfer" || txForm.work.checked) return;
   const m = cat.merchantCategory(txForm.note.value, txForm.type.value);
   if (m.id === "transfer") { txForm.type.value = "transfer"; fillCategoryOptions("transfer"); }
   else if (m.id) txForm.categoryId.value = m.id;
@@ -983,9 +1011,12 @@ txForm.addEventListener("submit", async (e) => {
     member: txForm.member.value,
     planned: txForm.planned.checked,
   };
+  // İş avansı (gelir yönü) / iş harcaması (gider yönü): ayrı tür, hiçbir hesaba girmez
+  if (txForm.work.checked && data.type !== "transfer") Object.assign(data, { dir: data.type === "income" ? "in" : "out", type: "work", categoryId: "work" });
+  else if (state.editingId) data.dir = fb.removeField();
   let p;
   let similar = [];
-  if (!state.editingId && !virtualCtx && txForm.repeat.checked) {
+  if (!state.editingId && !virtualCtx && txForm.repeat.checked && data.type !== "work") {
     const endMonth = txForm.endMonth.value || null;
     p = fb.addRecurring(uid, {
       name: data.note || catById(data.categoryId).name, type: data.type, amount, currency: data.currency,
@@ -1001,8 +1032,11 @@ txForm.addEventListener("submit", async (e) => {
     // Kategori elle değişince fişin kategori bölünmesi kalkar ve işyeri yeni kategoriyi öğrenir
     if (old && (old.categoryId !== data.categoryId || old.type !== data.type)) {
       if (old.splits) data.splits = fb.removeField();
-      cat.learnMerchant(old.store || old.bankNote || old.note, data.categoryId);
-      similar = cat.similarTx(old, data.categoryId).map((t) => t.id);
+      // İş kayıtları işyerine bağlanmaz: aynı mağazadan kişisel alışveriş de yapılabilir
+      if (data.type !== "work" && old.type !== "work") {
+        cat.learnMerchant(old.store || old.bankNote || old.note, data.categoryId);
+        similar = cat.similarTx(old, data.categoryId).map((t) => t.id);
+      }
     }
     // Tutar değiştiyse kategori payları yeni tutara oranlanır
     else if (old?.splits?.length && Math.abs(old.amount - amount) >= 0.01) {
@@ -1017,7 +1051,7 @@ txForm.addEventListener("submit", async (e) => {
     } else toast("Güncellendi");
   } else {
     p = fb.addTransaction(uid, { ...data, source: "manual" });
-    if (data.note && !data.planned) cat.learnMerchant(data.note, data.categoryId); // elle girilenden de öğren
+    if (data.note && !data.planned && data.type !== "work") cat.learnMerchant(data.note, data.categoryId); // elle girilenden de öğren
     toast("Eklendi");
   }
   dlg.close();
@@ -1057,7 +1091,7 @@ $("#export-btn").addEventListener("click", async () => {
   const all = await fb.getAllTransactions(state.user.uid);
   const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = [["Tarih", "Tür", "Kategori", "Tutar", "Birim", "Durum", "Kişi", "Açıklama"].map(q).join(";")];
-  all.forEach((t) => rows.push([t.date, t.type === "income" ? "Gelir" : t.type === "transfer" ? "Transfer" : "Gider", catById(t.categoryId).name,
+  all.forEach((t) => rows.push([t.date, t.type === "income" ? "Gelir" : t.type === "transfer" ? "Transfer" : t.type === "work" ? (t.dir === "in" ? "İş avansı" : "İş harcaması") : "Gider", catById(t.categoryId).name,
     String(t.amount).replace(".", ","), t.currency || "TRY", t.planned ? "Planlanan" : "Gerçekleşti", t.member, t.note].map(q).join(";")));
   const blob = new Blob(["﻿" + rows.join("\n")], { type: "text/csv;charset=utf-8" });
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `butce-${todayStr()}.csv` });

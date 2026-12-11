@@ -123,7 +123,7 @@ function applyMapping() {
 }
 
 // ---------- Ortak önizleme ----------
-const TAGS = { "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "sözlük": "tahmin", "yapay zeka": "tahmin" };
+const TAGS = { "iş": "💼 iş · hesaba katılmaz", "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "sözlük": "tahmin", "yapay zeka": "tahmin" };
 
 
 /** Tüm dosyaların satırlarını birleştirir; tekrarları, transferleri, fiş ve planlı eşleşmeleri bulur */
@@ -150,6 +150,8 @@ function renderFiles() {
 
 /** Satırın kategorisi: öğrenilmiş kural → eşleşen fiş → sözlük → yapay zeka (sonradan) */
 function pickCategory(p) {
+  if (p.work) return Object.assign(p, { categoryId: cat.WORK, src: "iş" });
+  if (p.match && p.useMatch && p.match.type === cat.WORK) return Object.assign(p, { work: true, categoryId: cat.WORK, src: "iş" });
   if (p.transfer) return Object.assign(p, { categoryId: cat.TRANSFER, src: "transfer" });
   const m = cat.merchantCategory(p.note, p.type);
   if (m.id === cat.TRANSFER) return Object.assign(p, { transfer: true, why: "öğrenildi", categoryId: cat.TRANSFER, src: "transfer" });
@@ -166,7 +168,8 @@ function renderPreview() {
   const { $, esc, num } = ctx.helpers;
   const catOpts = (p) => ctx.state.categories.filter((c) => c.type === p.type)
     .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("")
-    + `<option value="${cat.TRANSFER}" ${p.transfer ? "selected" : ""}>↔ Transfer (harcama/gelir değil)</option>` + ctx.helpers.newCatOption;
+    + `<option value="${cat.TRANSFER}" ${p.transfer ? "selected" : ""}>↔ Transfer (harcama/gelir değil)</option>`
+    + `<option value="${cat.WORK}" ${p.work ? "selected" : ""}>💼 İş avansı / harcaması (hesaba katılmaz)</option>` + ctx.helpers.newCatOption;
   const planCell = (p, i) => !p.plan ? "" : `<br><label class="small"><input type="checkbox" data-plan="${i}" ${p.usePlan ? "checked" : ""} />
       📅 planlıyla eşleştir: ${esc(p.plan.recurring ? `${p.plan.recurring.name} (${p.plan.occurrence})` : `${p.plan.planned.note || ""} · ${p.plan.planned.date}`)}</label>`;
   const whyCell = (p) => p.transfer && p.why ? `<br><small class="muted">↔ ${esc(p.why)}</small>` : "";
@@ -299,17 +302,19 @@ export function setup(c) {
         id = await c.helpers.askNewCategory(p.type);
         if (!id) return renderPreview(); // vazgeçildi: eski seçim geri gelir
       }
+      p.work = id === cat.WORK;
       p.transfer = id === cat.TRANSFER;
       if (p.transfer && !p.why) p.why = "elle seçildi";
       p.categoryId = id;
       p.changed = true;
-      // Aynı işyerinden gelen diğer satırlar da (elle seçilmediyse) aynı kategoriye geçer
-      const key = c.fb.merchantKey(p.note);
+      if (p.work) p.src = "iş";
+      // Aynı işyerinden gelen diğer satırlar da (elle seçilmediyse) aynı kategoriye geçer; iş işaretlemesi yayılmaz
+      const key = p.work ? "" : c.fb.merchantKey(p.note);
       let n = 0;
       if (key) parsed.forEach((o) => {
         if (o !== p && !o.changed && o.type === p.type && !(o.match && o.useMatch && o.match.splits)
           && c.fb.merchantKey(o.note) === key && o.categoryId !== p.categoryId) {
-          o.categoryId = p.categoryId; o.transfer = p.transfer; o.why = p.transfer ? "öğrenildi" : ""; o.src = p.transfer ? "transfer" : "öğrenildi"; n++;
+          o.categoryId = p.categoryId; o.work = false; o.transfer = p.transfer; o.why = p.transfer ? "öğrenildi" : ""; o.src = p.transfer ? "transfer" : "öğrenildi"; n++;
         }
       });
       renderPreview();
@@ -339,15 +344,17 @@ export function setup(c) {
     const noteOf = (p) => (p.merchant || c.fb.shortName(p.note) || p.note).slice(0, 200);
     // Fişle eşleşen satır yeni kayıt açmaz: fiş kaydı bankayla teyit edilir
     const useReceipt = (p) => !p.transfer && p.match && p.useMatch;
-    const usePlanned = (p) => !p.transfer && !useReceipt(p) && p.plan?.planned && p.usePlan;
+    const usePlanned = (p) => !p.transfer && !p.work && !useReceipt(p) && p.plan?.planned && p.usePlan;
     const toMatch = rows.filter(useReceipt);
     const toPlanned = rows.filter(usePlanned);
     const list = rows.filter((p) => !useReceipt(p) && !usePlanned(p)).map((p) => {
-      const t = { type: p.transfer ? "transfer" : p.type, amount: p.amount, currency, categoryId: p.transfer ? cat.TRANSFER : p.categoryId,
+      const t = { type: p.work ? cat.WORK : p.transfer ? "transfer" : p.type, amount: p.amount, currency,
+        categoryId: p.work ? cat.WORK : p.transfer ? cat.TRANSFER : p.categoryId,
         date: p.date, note: noteOf(p), bankNote: p.note.slice(0, 200), match: "bank", member, planned: false, source: "import" };
+      if (p.work) t.dir = p.type === "income" ? "in" : "out";
       if (p.account) t.account = p.account;
       // Düzenli gelir/gider (maaş, kira…) bu ay gerçekleşti: planlanan satır gerçek kayda dönüşür
-      if (!p.transfer && p.plan?.recurring && p.usePlan) Object.assign(t, { recurringId: p.plan.recurring.id, occurrence: p.plan.occurrence });
+      if (!p.transfer && !p.work && p.plan?.recurring && p.usePlan) Object.assign(t, { recurringId: p.plan.recurring.id, occurrence: p.plan.occurrence });
       return t;
     });
     // Başka hesaptaki karşılığı da transfere çevrilir (ör. kart ekstresindeki "ödeme" girişi)
@@ -362,14 +369,15 @@ export function setup(c) {
       await Promise.all(toMatch.map((p) => {
         const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, amount: p.amount, ...(p.account ? { account: p.account } : {}) };
         // Kullanıcı kategoriyi elle değiştirdiyse fişin bölünmesi kaldırılır
-        if (p.changed) Object.assign(upd, { categoryId: p.categoryId, splits: c.fb.removeField() });
+        if (p.changed) Object.assign(upd, p.work ? { type: cat.WORK, dir: "out", categoryId: cat.WORK, splits: c.fb.removeField() }
+          : { categoryId: p.categoryId, splits: c.fb.removeField() });
         if (member && !p.match.member) upd.member = member;
         return c.fb.updateTransaction(uid, p.match.id, upd);
       }));
       if (list.length) await c.fb.importTransactions(uid, list);
       // Kaydedilen her satırdan öğren (aynı işyeri bir kez)
       const learn = new Map();
-      rows.forEach((p) => learn.set(c.fb.merchantKey(p.note), p));
+      rows.filter((p) => !p.work).forEach((p) => learn.set(c.fb.merchantKey(p.note), p));
       learn.forEach((p, key) => key && cat.learnMerchant(p.note, p.transfer ? cat.TRANSFER : p.categoryId));
       const nT = rows.filter((p) => p.transfer).length;
       toast(`${list.length} hareket eklendi` + (toMatch.length ? `, ${toMatch.length} fiş bankayla teyit edildi` : "")
@@ -433,6 +441,7 @@ export function setup(c) {
     const m = cat.findBankFor({ total: receipt.total, date: receipt.date, store: receipt.chain || receipt.store });
     receipt.bank = m;
     if (receipt.useBank === undefined) receipt.useBank = !!m && !m.ambiguous;
+    if (receipt.work === undefined) receipt.work = m?.tx.type === cat.WORK; // banka kaydı zaten iş olarak işaretliyse
     $("#receipt-result").innerHTML = `
       <div class="rates">
         <label class="field"><span>Mağaza</span><input id="r-store" value="${esc(receipt.store || "")}" maxlength="100" /></label>
@@ -442,6 +451,7 @@ export function setup(c) {
       ${m ? `<p class="small"><label><input type="checkbox" id="r-match" ${receipt.useBank ? "checked" : ""} /> 🏦 Banka kaydıyla eşleştir: <b>${esc(m.tx.note || "")}</b> · ${esc(m.tx.date)} · ${num(m.tx.amount)} ₺</label>
         ${m.ambiguous ? '<span class="tag warn">birden çok aday</span>' : ""}<br><small class="muted">Eşleşince tek harcama olarak sayılır, fiş bankayı teyit eder.</small></p>`
         : `<p class="muted small">Bu fişe uyan banka hareketi henüz yok. Ekstre yüklenince otomatik eşleşir.</p>`}
+      <p class="small"><label><input type="checkbox" id="r-work" ${receipt.work ? "checked" : ""} /> 💼 İş harcaması (iş avansından, hiçbir hesaba katılmaz)</label></p>
       ${Math.abs(receipt.sum - receipt.total) > 1 && receipt.sum > 0 ? `<p class="error">Kalemlerin toplamı (${num(receipt.sum)}) fiş toplamıyla tutmuyor; kategori payları fiş toplamına oranlanır.</p>` : ""}
       <div id="r-split"></div>
       <table class="ledger"><tr><th>Ürün</th><th>Kategori</th><th class="num">Tutar</th></tr>${
@@ -482,6 +492,7 @@ export function setup(c) {
       renderReceipt();
     }
     if (e.target.id === "r-match") receipt.useBank = e.target.checked;
+    if (e.target.id === "r-work") receipt.work = e.target.checked;
     if (e.target.id === "r-total") renderSplit();
     if (e.target.id === "r-date") { receipt.date = e.target.value; receipt.useBank = undefined; renderReceipt(); }
   });
@@ -505,7 +516,18 @@ export function setup(c) {
     const uid = c.state.user.uid;
     try {
       const bank = receipt.useBank && receipt.bank?.tx;
-      if (bank) {
+      const work = !!receipt.work;
+      // İş harcaması: kategori dağılımı ve öğrenme yok, tutar avans hesabına gider
+      const kind = work ? { type: cat.WORK, dir: "out", categoryId: cat.WORK } : null;
+      if (bank && work) {
+        await c.fb.updateTransaction(uid, bank.id, { ...kind, store: chain, items, splits: c.fb.removeField(),
+          match: "both", bankNote: bank.bankNote || bank.note, bankDate: bank.date, date });
+        toast("İş harcaması banka kaydıyla eşleşti");
+      } else if (work) {
+        await c.fb.addTransaction(uid, { ...kind, amount: total, currency: "TRY", date, note: store ? `${store} fişi` : "Fiş",
+          store: chain, items, member: "", planned: false, source: "receipt", match: "receipt" });
+        toast("İş harcaması kaydedildi");
+      } else if (bank) {
         // Banka kaydı tutarın kaynağıdır; fiş mağazayı, ürünleri ve kategori dağılımını ekler
         await c.fb.updateTransaction(uid, bank.id, {
           store: chain, items, categoryId: mainCat, splits: splits || c.fb.removeField(),
@@ -519,6 +541,7 @@ export function setup(c) {
         await c.fb.addTransaction(uid, data);
         toast("Fiş kaydedildi");
       }
+      if (work) return rdlg.close();
       // Ürün ve mağaza kategorilerini öğren
       const seen = new Set();
       items.forEach((i) => { const k = c.fb.productKey(i.product || i.name); if (k && !seen.has(k)) { seen.add(k); cat.learnProduct(i.product || i.name, i.categoryId); } });
