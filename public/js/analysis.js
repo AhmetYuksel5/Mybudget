@@ -1,0 +1,246 @@
+// Harcama analizi: kategori/işyeri/abonelik/ürün/fiyat + yapay zeka stratejisi
+let ctx;
+const MONTHS = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+
+const shift = (key, d) => {
+  const [y, m] = key.split("-").map(Number);
+  const x = new Date(y, m - 1 + d, 1);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`;
+};
+const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/\s+/g, " ").trim();
+
+/** İşyeri adı: "Migros · MIGROS KADIKOY" → "Migros"; yoksa ilk iki kelime */
+function merchantOf(t) {
+  if (t.store) return ctx.fb.merchantName(t.store) || t.store;
+  const note = String(t.note || "");
+  if (note.includes(" · ")) return ctx.fb.merchantName(note.split(" · ")[0]) || note.split(" · ")[0].trim();
+  return ctx.fb.merchantName(note) || ctx.helpers.catById(t.categoryId).name;
+}
+
+function unitPrice(i) {
+  if (Number(i.unitPrice) > 0) return Number(i.unitPrice);
+  if (Number(i.total) > 0 && Number(i.qty) > 0) return i.total / i.qty;
+  return null;
+}
+
+/** Seçili dönemin tüm hesaplanmış verisi */
+export function compute() {
+  const { state } = ctx;
+  const { conv, catById } = ctx.helpers;
+  const n = Number(document.querySelector("#an-range").value) || 3;
+  const to = state.month;
+  const from = shift(to, -(n - 1));
+  const prevFrom = shift(from, -n);
+  const prevTo = shift(from, -1);
+  const real = state.allTx.filter((t) => !t.planned);
+  const inRange = (t, a, b) => t.date.slice(0, 7) >= a && t.date.slice(0, 7) <= b;
+  const cur = real.filter((t) => inRange(t, from, to));
+  const prev = real.filter((t) => inRange(t, prevFrom, prevTo));
+  const amt = (t) => conv(t.amount, t.currency);
+  const exp = cur.filter((t) => t.type === "expense");
+  const inc = cur.filter((t) => t.type === "income");
+  const sum = (a) => a.reduce((s, t) => s + amt(t), 0);
+  const expense = sum(exp);
+  const income = sum(inc);
+  const prevExpense = sum(prev.filter((t) => t.type === "expense"));
+
+  // Kategoriler + önceki dönem
+  const byCat = {};
+  exp.forEach((t) => (byCat[t.categoryId] = (byCat[t.categoryId] || 0) + amt(t)));
+  const prevByCat = {};
+  prev.filter((t) => t.type === "expense").forEach((t) => (prevByCat[t.categoryId] = (prevByCat[t.categoryId] || 0) + amt(t)));
+  const cats = Object.entries(byCat).map(([id, v]) => ({ id, name: catById(id).name, icon: catById(id).icon, value: v, prev: prevByCat[id] || 0 }))
+    .sort((a, b) => b.value - a.value);
+
+  // İşyerleri
+  const byM = {};
+  exp.forEach((t) => {
+    const m = merchantOf(t);
+    const o = (byM[m] ||= { name: m, value: 0, count: 0, cat: catById(t.categoryId).name });
+    o.value += amt(t);
+    o.count++;
+  });
+  const merchants = Object.values(byM).sort((a, b) => b.value - a.value);
+
+  // Abonelik tespiti: son 6 ayda ≥3 farklı ayda, tutarları birbirine yakın
+  const last6 = real.filter((t) => t.type === "expense" && t.date.slice(0, 7) >= shift(to, -5) && t.date.slice(0, 7) <= to);
+  const groups = {};
+  last6.forEach((t) => (groups[merchantOf(t)] ||= []).push(t));
+  const subs = Object.entries(groups).map(([name, list]) => {
+    const months = new Set(list.map((t) => t.date.slice(0, 7)));
+    const vals = list.map(amt);
+    const min = Math.min(...vals), max = Math.max(...vals);
+    return { name, months: months.size, avg: vals.reduce((a, b) => a + b, 0) / vals.length, stable: max <= min * 1.35, perMonth: list.length / months.size };
+  }).filter((s) => s.months >= 3 && s.stable && s.perMonth <= 1.5).sort((a, b) => b.avg - a.avg);
+
+  // Trend: son 12 ay
+  const trend = [];
+  for (let i = 11; i >= 0; i--) {
+    const m = shift(to, -i);
+    trend.push({ month: m, value: sum(real.filter((t) => t.type === "expense" && t.date.startsWith(m))) });
+  }
+
+  // Fiş kalemleri (dönem içi)
+  const receiptTx = exp.filter((t) => t.items?.length);
+  const items = receiptTx.flatMap((t) => t.items.map((i) => ({ ...i, date: t.date, store: merchantOf(t) })));
+  const byGroup = {};
+  items.forEach((i) => (byGroup[i.group || "Diğer"] = (byGroup[i.group || "Diğer"] || 0) + (Number(i.total) || 0)));
+  const productGroups = Object.entries(byGroup).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+  const byProd = {};
+  items.forEach((i) => {
+    const k = norm(i.product || i.name);
+    const o = (byProd[k] ||= { name: i.product || i.name, value: 0, count: 0, group: i.group });
+    o.value += Number(i.total) || 0;
+    o.count++;
+  });
+  const products = Object.values(byProd).sort((a, b) => b.value - a.value);
+  const receiptTotal = receiptTx.reduce((s, t) => s + amt(t), 0);
+
+  // Fiyat takibi ve "kazık" tespiti: TÜM fişlerden (dönemden bağımsız), aynı ürünün birim fiyatları
+  const allItems = real.filter((t) => t.items?.length)
+    .flatMap((t) => t.items.map((i) => ({ ...i, date: t.date, store: merchantOf(t), up: unitPrice(i) })))
+    .filter((i) => i.up);
+  const obs = {};
+  allItems.forEach((i) => (obs[norm(i.product || i.name)] ||= []).push(i));
+  const prices = [];
+  const ripoffs = [];
+  for (const list of Object.values(obs)) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    const first = list[0], last = list[list.length - 1];
+    const cheapest = list.reduce((a, b) => (b.up < a.up ? b : a));
+    prices.push({ name: last.product || last.name, first, last, change: (last.up - first.up) / first.up, cheapest, n: list.length });
+    // Dönem içindeki alımlardan en ucuzdan %15+ pahalı olanlar
+    list.filter((i) => i.date.slice(0, 7) >= from && i.date.slice(0, 7) <= to && i !== cheapest && i.up > cheapest.up * 1.15)
+      .forEach((i) => ripoffs.push({ name: i.product || i.name, paid: i.up, store: i.store, date: i.date, best: cheapest.up, bestStore: cheapest.store, bestDate: cheapest.date,
+        extra: (i.up - cheapest.up) * (Number(i.qty) || 1) }));
+  }
+  prices.sort((a, b) => b.change - a.change);
+  ripoffs.sort((a, b) => b.extra - a.extra);
+
+  return { n, from, to, income, expense, prevExpense, cats, merchants, subs, trend, productGroups, products, receiptTotal,
+    receiptCount: receiptTx.length, prices, ripoffs };
+}
+
+// ---------- Çizim ----------
+export function render() {
+  if (!ctx || !ctx.state.user) return;
+  const { $, esc, money, num } = ctx.helpers;
+  const d = compute();
+  if (!$("#an-ai-out").innerHTML) {
+    try { $("#an-ai-out").innerHTML = localStorage.getItem(`ai-report-${ctx.state.user.uid}`) || ""; } catch {}
+  }
+  const label = (m) => `${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+  $("#an-period").textContent = d.from === d.to ? label(d.to) : `${label(d.from)} – ${label(d.to)}`;
+  const delta = (cur, prev) => {
+    if (!prev) return "";
+    const p = ((cur - prev) / prev) * 100;
+    if (Math.abs(p) < 1) return `<span class="delta">±0%</span>`;
+    return `<span class="delta ${p > 0 ? "up" : "down"}">${p > 0 ? "▲" : "▼"} %${Math.abs(p).toFixed(0)}</span>`;
+  };
+  const save = d.income - d.expense;
+  $("#an-kpis").innerHTML = `
+    <div class="card stat expense"><span>Gider</span><strong>${esc(money(d.expense, undefined, 0))}</strong><small>${d.n > 1 ? `aylık ort. ${esc(money(d.expense / d.n, undefined, 0))}` : ""} ${delta(d.expense, d.prevExpense)}</small></div>
+    <div class="card stat income"><span>Gelir</span><strong>${esc(money(d.income, undefined, 0))}</strong></div>
+    <div class="card stat balance"><span>Tasarruf oranı</span><strong class="${save < 0 ? "neg" : ""}">${d.income ? `%${Math.round((save / d.income) * 100)}` : "—"}</strong><small>${esc(money(save, undefined, 0))}</small></div>`;
+
+  // Trend (tek seri sütun grafik; dokununca değer)
+  const max = Math.max(1, ...d.trend.map((t) => t.value));
+  $("#an-trend").innerHTML = d.trend.map((t) => `<div class="col ${t.month >= d.from ? "sel" : ""}" tabindex="0" title="${esc(label(t.month))}: ${esc(money(t.value, undefined, 0))}">
+      <b>${esc(money(t.value, undefined, 0))}</b><i style="height:${((t.value / max) * 100).toFixed(1)}%"></i></div>`).join("");
+  const lbl = $("#an-trend").nextElementSibling?.classList.contains("trend-labels") ? $("#an-trend").nextElementSibling : null;
+  const labelsHtml = d.trend.map((t) => `<span>${MONTHS[+t.month.slice(5) - 1]}</span>`).join("");
+  if (lbl) lbl.innerHTML = labelsHtml;
+  else $("#an-trend").insertAdjacentHTML("afterend", `<div class="trend-labels">${labelsHtml}</div>`);
+
+  const bar = (name, value, total, extra = "", sub = "") => `<div class="bar-row">
+    <div class="bar-head"><span>${name}${sub ? ` <small class="muted">${sub}</small>` : ""}</span><span>${esc(money(value, undefined, 0))}${extra}</span></div>
+    <div class="bar"><div style="width:${total ? Math.min(100, (value / total) * 100).toFixed(1) : 0}%;background:var(--primary)"></div></div></div>`;
+  const empty = (msg) => `<p class="muted small">${esc(msg)}</p>`;
+
+  $("#an-cats").innerHTML = d.cats.length
+    ? d.cats.map((c) => bar(`${esc(c.icon || "")} ${esc(c.name)}`, c.value, d.cats[0].value, delta(c.value, c.prev), `%${Math.round((c.value / d.expense) * 100)}`)).join("")
+    : empty("Bu dönemde gider yok.");
+
+  $("#an-merchants").innerHTML = d.merchants.length
+    ? d.merchants.slice(0, 10).map((m) => `<div class="an-row"><span>${esc(m.name)}<small>${esc(m.cat)} · ${m.count} işlem · ort. ${esc(money(m.value / m.count, undefined, 0))}</small></span><span class="r">${esc(money(m.value, undefined, 0))}</span></div>`).join("")
+    : empty("Ekstre yükledikçe burada en çok harcadığın yerler görünecek.");
+
+  $("#an-subs").innerHTML = d.subs.length
+    ? d.subs.map((s) => `<div class="an-row"><span>${esc(s.name)}<small>son 6 ayın ${s.months}'ünde</small></span><span class="r">~${esc(money(s.avg, undefined, 0))}/ay</span></div>`).join("")
+      + `<div class="an-row"><b>Yıllık toplam</b><b class="r">~${esc(money(d.subs.reduce((a, s) => a + s.avg, 0) * 12, undefined, 0))}</b></div>`
+    : empty("Henüz tespit edilen abonelik yok (en az 3 aylık ekstre gerekir).");
+
+  $("#an-basket-note").textContent = d.receiptCount
+    ? `${d.receiptCount} fiş · toplam ${money(d.receiptTotal, undefined, 0)} · fiş başına ort. ${money(d.receiptTotal / d.receiptCount, undefined, 0)}`
+    : "İşlemler > Fiş tara ile market fişlerini yükledikçe ürün grupları burada görünür.";
+  const gTotal = d.productGroups.reduce((a, g) => a + g.value, 0);
+  $("#an-groups").innerHTML = d.productGroups.map((g) => bar(esc(g.name), g.value, d.productGroups[0].value, "", `%${Math.round((g.value / gTotal) * 100)}`)).join("");
+
+  $("#an-products").innerHTML = d.products.length
+    ? d.products.slice(0, 15).map((p) => `<div class="an-row"><span>${esc(p.name)}<small>${esc(p.group || "")} · ${p.count} kez</small></span><span class="r">${esc(money(p.value, undefined, 0))}</span></div>`).join("")
+    : empty("Fiş yüklenmemiş.");
+
+  $("#an-ripoff").innerHTML = d.ripoffs.length
+    ? d.ripoffs.slice(0, 10).map((r) => `<div class="an-row"><span>${esc(r.name)}<small>${esc(r.store)} ${esc(r.date)}: ${num(r.paid)} ₺ · en ucuz ${esc(r.bestStore)} ${esc(r.bestDate)}: ${num(r.best)} ₺</small></span><span class="r delta up">+${num(r.extra)} ₺</span></div>`).join("")
+      + `<div class="an-row"><b>Fazladan ödenen</b><b class="r">${esc(money(d.ripoffs.reduce((a, r) => a + r.extra, 0)))}</b></div>`
+    : empty("Şimdilik yok. Aynı ürün farklı fişlerde göründükçe karşılaştırılır.");
+
+  $("#an-prices").innerHTML = d.prices.length
+    ? `<tr><th>Ürün</th><th class="num">İlk</th><th class="num">Son</th><th class="num">Değişim</th><th>En ucuz</th></tr>` +
+      d.prices.slice(0, 25).map((p) => `<tr><td class="desc">${esc(p.name)}</td><td class="num">${num(p.first.up)}</td><td class="num">${num(p.last.up)}</td>
+        <td class="num ${p.change > 0 ? "out" : "in"}">${p.change > 0 ? "+" : ""}${(p.change * 100).toFixed(0)}%</td><td>${esc(p.cheapest.store)}</td></tr>`).join("")
+    : `<tr><td class="muted">Aynı ürünü en az iki kez aldığında fiyatı takip edilir.</td></tr>`;
+}
+
+// ---------- Yapay zeka stratejisi ----------
+async function runAI() {
+  const { $, esc, money, toast } = ctx.helpers;
+  const d = compute();
+  if (!d.expense) return toast("Bu dönemde analiz edilecek gider yok");
+  const r0 = (x) => Math.round(x);
+  const summary = {
+    currency: ctx.state.profile.currency || "TRY",
+    period: `${d.from} - ${d.to} (${d.n} ay)`,
+    income: r0(d.income), expense: r0(d.expense), previousPeriodExpense: r0(d.prevExpense),
+    categories: d.cats.map((c) => ({ name: c.name, amount: r0(c.value), previous: r0(c.prev) })),
+    topMerchants: d.merchants.slice(0, 15).map((m) => ({ name: m.name, category: m.cat, amount: r0(m.value), count: m.count })),
+    subscriptions: d.subs.map((s) => ({ name: s.name, monthly: r0(s.avg) })),
+    monthlyTrend: d.trend.map((t) => ({ month: t.month, expense: r0(t.value) })),
+    receipts: { count: d.receiptCount, total: r0(d.receiptTotal),
+      productGroups: d.productGroups.map((g) => ({ name: g.name, amount: r0(g.value) })),
+      topProducts: d.products.slice(0, 20).map((p) => ({ name: p.name, amount: r0(p.value), times: p.count })) },
+    priceIncreases: d.prices.filter((p) => p.change > 0.05).slice(0, 10).map((p) => ({ product: p.name, first: p.first.up, last: p.last.up })),
+    overpaid: d.ripoffs.slice(0, 10).map((r) => ({ product: r.name, paid: r.paid, at: r.store, cheapest: r.best, cheapestAt: r.bestStore })),
+    budgetLimits: ctx.state.categories.filter((c) => c.budget > 0).map((c) => ({ name: c.name, monthlyLimit: c.budget })),
+  };
+  const btn = $("#an-ai");
+  btn.disabled = true;
+  btn.textContent = "Analiz ediliyor…";
+  try {
+    const r = await ctx.fb.spendingStrategy(summary);
+    const total = (r.actions || []).reduce((a, x) => a + (Number(x.savingMonthly) || 0), 0);
+    const html = `<div class="ai-out">
+      <p class="headline">${esc(r.headline || "")}${r.score != null ? `<span class="score">Bütçe sağlığı ${esc(r.score)}/100</span>` : ""}</p>
+      ${(r.insights || []).map((i) => `<div class="ai-item"><b>🔎 ${esc(i.title)}</b>${esc(i.detail)}</div>`).join("")}
+      <h4>Yapılacaklar</h4>
+      ${(r.actions || []).map((a) => `<div class="ai-item"><b>✅ ${esc(a.title)}</b>${esc(a.detail)}${a.savingMonthly ? `<div class="save">≈ ${esc(money(a.savingMonthly, undefined, 0))}/ay tasarruf</div>` : ""}</div>`).join("")}
+      ${total ? `<p class="headline">Toplam potansiyel: ≈ ${esc(money(total, undefined, 0))}/ay · ${esc(money(total * 12, undefined, 0))}/yıl</p>` : ""}
+      <p class="muted small">${esc(new Date().toLocaleString("tr-TR"))} · ${esc(summary.period)}</p></div>`;
+    $("#an-ai-out").innerHTML = html;
+    try { localStorage.setItem(`ai-report-${ctx.state.user.uid}`, html); } catch {}
+  } catch (err) {
+    console.error(err);
+    $("#an-ai-out").innerHTML = `<p class="error">Analiz yapılamadı: ${esc(String(err?.message || err).slice(0, 200))}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Analiz et ve strateji öner";
+  }
+}
+
+export function setup(c) {
+  ctx = c;
+  const { $ } = c.helpers;
+  $("#an-range").addEventListener("change", render);
+  $("#an-ai").addEventListener("click", runAI);
+}

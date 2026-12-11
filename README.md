@@ -15,6 +15,11 @@ A personal and family budget app. It's a web app (PWA) that runs on Firebase. It
 - **Multi-currency:** TRY, USD, EUR, GBP; you can enter the rates yourself or "Fetch current rates"
 - **Statement upload:** Excel/CSV bank file (read on the phone, the columns are detected automatically) or **PDF/photo statement (read by AI)**. Categories are guessed from the merchant name, and records already entered are flagged as duplicates
 - **Receipt scanning:** take a photo of a receipt → the store, date, items and total are read and saved
+- **📈 Analysis tab:** spending by category (change vs. the previous period), 12-month trend, top merchants, automatic **subscription detection**
+- **Spending recognition from statements:** uses learned rules first → then AI → then keywords. **Whatever you correct once, the app remembers** (`merchantRules`)
+- **Item-level receipts:** each item is classified with a product group (dairy, meat, cleaning…), a standard product name and a brand. If a receipt matches a statement line, its items are attached to that line (no double counting)
+- **Price tracking and "Daha ucuza aldığın yer var" (where you bought it cheaper):** compares the unit prices of the same product across different receipts/stores
+- **🤖 Savings strategy:** sends only a summary of the period to the AI (no raw records) and gets back concrete recommendations with estimated monthly savings
 - Monthly budget limit per category (warns when it's exceeded)
 - Family members (tag who spent it), CSV export, works offline, dark mode
 

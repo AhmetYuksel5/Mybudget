@@ -139,6 +139,71 @@
       <!-- Bütçe -->
       <div class="view" data-view="budget" hidden>
         <div class="card">
+          <div class="an-head">
+            <h3>Harcama analizi</h3>
+            <select id="an-range" aria-label="Dönem">
+              <option value="1">Bu ay</option>
+              <option value="3" selected>Son 3 ay</option>
+              <option value="6">Son 6 ay</option>
+              <option value="12">Son 12 ay</option>
+            </select>
+          </div>
+          <p class="muted small" id="an-period"></p>
+          <div class="cards" id="an-kpis"></div>
+        </div>
+
+        <div class="card">
+          <h3>🤖 Tasarruf stratejisi</h3>
+          <p class="muted small">Seçili dönemin özetini (kategori, işyeri, ürün ve fiyat bilgileri) yapay zekâya gönderir; sana özel öneriler çıkarır.</p>
+          <button class="btn btn-primary" id="an-ai" type="button">Analiz et ve strateji öner</button>
+          <div id="an-ai-out"></div>
+        </div>
+
+        <div class="card">
+          <h3>Aylık gider trendi</h3>
+          <div id="an-trend" class="trend" role="img" aria-label="Son 12 ayın aylık gider toplamları"></div>
+        </div>
+
+        <div class="card">
+          <h3>Kategoriler <small class="muted">· önceki döneme göre</small></h3>
+          <div id="an-cats"></div>
+        </div>
+
+        <div class="card">
+          <h3>En çok harcanan yerler</h3>
+          <div id="an-merchants"></div>
+        </div>
+
+        <div class="card">
+          <h3>Abonelik ve düzenli ödemeler</h3>
+          <p class="muted small">Ekstrelerde her ay tekrar eden harcamalar.</p>
+          <div id="an-subs"></div>
+        </div>
+
+        <div class="card">
+          <h3>🧾 Market sepeti (fişlerden)</h3>
+          <p class="muted small" id="an-basket-note"></p>
+          <div id="an-groups"></div>
+        </div>
+
+        <div class="card">
+          <h3>Ürün bazında harcama</h3>
+          <div id="an-products"></div>
+        </div>
+
+        <div class="card">
+          <h3>⚠️ Daha ucuza aldığın yer var</h3>
+          <p class="muted small">Aynı ürünü başka bir alışverişte belirgin şekilde daha ucuza almışsın.</p>
+          <div id="an-ripoff"></div>
+        </div>
+
+        <div class="card">
+          <h3>Fiyat takibi</h3>
+          <p class="muted small">Birden fazla kez aldığın ürünlerin ilk ve son birim fiyatı.</p>
+          <div class="table-wrap"><table class="ledger" id="an-prices"></table></div>
+        </div>
+
+        <div class="card">
           <h3>Aylık bütçe limitleri</h3>
           <p class="muted small">Her gider kategorisi için aylık limit belirle. 0 = limit yok.</p>
           <div id="budget-list"></div>
@@ -224,7 +289,7 @@
       <button data-nav="dashboard" class="active"><span>📊</span>Özet</button>
       <button data-nav="ledger"><span>📒</span>Döküm</button>
       <button data-nav="transactions"><span>📋</span>İşlemler</button>
-      <button data-nav="budget"><span>🎯</span>Bütçe</button>
+      <button data-nav="budget"><span>📈</span>Analiz</button>
       <button data-nav="settings"><span>⚙️</span>Ayarlar</button>
     </nav>
   </section>
@@ -293,6 +358,7 @@
         <label class="field"><span>Birim</span><select id="import-currency"><option>TRY</option><option>USD</option><option>EUR</option></select></label>
       </div>
       <p id="import-status" class="muted small"></p>
+      <button type="button" class="btn btn-sm" id="import-ai" hidden>🤖 Yapay zeka ile kategorile</button>
       <div class="table-wrap"><table class="ledger" id="import-preview"></table></div>
       <div class="dialog-actions">
         <span class="spacer"></span>

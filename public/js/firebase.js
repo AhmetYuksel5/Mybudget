@@ -106,7 +106,7 @@ export async function deleteAccount(askPassword) {
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pass));
   }
   const uid = user.uid;
-  for (const col of [txCol(uid), recCol(uid), catCol(uid)]) {
+  for (const col of [txCol(uid), recCol(uid), catCol(uid), ruleCol(uid)]) {
     let snap = await getDocs(col);
     while (!snap.empty) {
       const batch = writeBatch(db);
@@ -124,6 +124,7 @@ const userDoc = (uid) => doc(db, "users", uid);
 const txCol = (uid) => collection(db, "users", uid, "transactions");
 const catCol = (uid) => collection(db, "users", uid, "categories");
 const recCol = (uid) => collection(db, "users", uid, "recurring");
+const ruleCol = (uid) => collection(db, "users", uid, "merchantRules");
 
 const DEFAULT_CATEGORIES = [
   { name: "Market", type: "expense", icon: "🛒", color: "#22c55e" },
@@ -208,6 +209,47 @@ export const addRecurring = (uid, data) => addDoc(recCol(uid), { ...data, create
 export const updateRecurring = (uid, id, data) => updateDoc(doc(recCol(uid), id), { ...data, updatedAt: serverTimestamp() });
 export const deleteRecurring = (uid, id) => deleteDoc(doc(recCol(uid), id));
 
+// ---------- Öğrenilmiş işyeri → kategori kuralları ----------
+/** "MIGROS KADIKOY 3423 ISTANBUL" -> "migros kadikoy" */
+export function merchantKey(text) {
+  // Ekstreler genelde büyük harf ASCII'dir ("NETFLIX"); Türkçe I/İ farkını yok say
+  return String(text || "").replace(/İ/g, "i").replace(/I/g, "i").toLocaleLowerCase("tr")
+    .replace(/[^a-z0-9çğıöşü]+/gi, " ").trim()
+    .split(" ").filter((w) => w.length > 1 && !/^\d+$/.test(w)).slice(0, 2).join(" ").slice(0, 60);
+}
+
+// Bilinen zincirler: ekstre satırı ve fiş aynı isimde gruplansın
+const CHAINS = {
+  migros: "Migros", macrocenter: "Macrocenter", bim: "BİM", a101: "A101", sok: "ŞOK", "şok": "ŞOK",
+  carrefour: "CarrefourSA", carrefoursa: "CarrefourSA", metro: "Metro", file: "File", hakmar: "Hakmar",
+  getir: "Getir", trendyol: "Trendyol", hepsiburada: "Hepsiburada", amazon: "Amazon", yemeksepeti: "Yemeksepeti",
+  netflix: "Netflix", spotify: "Spotify", youtube: "YouTube", apple: "Apple", google: "Google", shell: "Shell",
+  opet: "Opet", bp: "BP", total: "Total", starbucks: "Starbucks", ikea: "IKEA", teknosa: "Teknosa",
+  turkcell: "Turkcell", vodafone: "Vodafone", enerjisa: "Enerjisa", igdas: "İGDAŞ", iski: "İSKİ", lcw: "LC Waikiki",
+};
+/** Okunur işyeri adı: bilinen zincir ya da ilk iki kelime */
+export function merchantName(text) {
+  const key = merchantKey(text);
+  if (!key) return "";
+  const first = key.split(" ")[0];
+  if (CHAINS[first]) return CHAINS[first];
+  return key.replace(/(^|\s)\S/g, (c) => c.toLocaleUpperCase("tr"));
+}
+export const watchMerchantRules = (uid, cb) =>
+  onSnapshot(ruleCol(uid), (s) => cb(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))));
+export function saveMerchantRule(uid, text, categoryId) {
+  const key = merchantKey(text);
+  if (!key) return Promise.resolve();
+  return setDoc(doc(ruleCol(uid), key), { categoryId, name: String(text).slice(0, 100), updatedAt: serverTimestamp() });
+}
+
+/** Fiş kalemleri için ürün grupları (analizde kullanılır) */
+export const PRODUCT_GROUPS = [
+  "Meyve-Sebze", "Et-Tavuk-Balık", "Süt ürünleri", "Peynir-Kahvaltılık", "Yumurta", "Ekmek-Fırın",
+  "Temel gıda", "Yağ", "Atıştırmalık-Tatlı", "İçecek", "Çay-Kahve", "Dondurulmuş-Hazır yemek",
+  "Temizlik", "Kişisel bakım", "Bebek", "Evcil hayvan", "Alkol-Tütün", "Ev-Mutfak", "Poşet", "Diğer",
+];
+
 // ---------- Yapay zeka ile fiş / ekstre okuma (Firebase AI Logic + Gemini) ----------
 let _ai;
 async function aiModule() {
@@ -233,30 +275,93 @@ async function askGemini(prompt, file, schemaFn) {
 /** Fiş fotoğrafından mağaza, tarih, ürünler ve toplamı çıkarır. */
 export const scanReceipt = (file) => askGemini(
   `Bu bir Türkiye'den alışveriş fişi/faturası. Mağaza adını, tarihi (YYYY-MM-DD), genel toplamı (TL) ve her ürün satırını çıkar.
-Ürün adlarını fişte yazdığı gibi ama okunur şekilde yaz; miktarı (adet ya da kg) ve birim fiyatı ve satır toplamını ver.
-İndirimleri ayrı ürün olarak değil, ilgili ürünün satır toplamına yansıtarak yaz. Okuyamadığın alanı boş bırak.`,
+Ürün adlarını fişte yazdığı gibi ama okunur şekilde yaz (name); miktarı (adet ya da kg) ve birim fiyatı ve satır toplamını ver.
+İndirimleri ayrı ürün olarak değil, ilgili ürünün satır toplamına yansıtarak yaz. Okuyamadığın alanı boş bırak.
+Her ürün için ayrıca:
+- product: farklı marketlerin fişlerinde aynı ürünü eşleştirebilmek için sade, standart Türkçe ürün adı + boyut
+  (örn. "SEK SUT 1LT YAGLI" -> "Süt tam yağlı 1 L", "YUMURTA 30LU L" -> "Yumurta 30'lu", "DOMATES KG" -> "Domates"). Marka yazma.
+- brand: marka (varsa, yoksa boş)
+- group: şu gruplardan biri: ${PRODUCT_GROUPS.join(", ")}
+- chain: mağazanın zincir adı (Migros, A101, BİM, ŞOK, CarrefourSA, Macrocenter, Metro, File, Hakmar... yoksa mağaza adı)`,
   file,
   (S) => S.object({
     properties: {
-      store: S.string(), date: S.string(), total: S.number(),
+      store: S.string(), chain: S.string(), date: S.string(), total: S.number(),
       items: S.array({ items: S.object({ properties: {
-        name: S.string(), qty: S.number(), unit: S.string(), unitPrice: S.number(), total: S.number(),
-      }, optionalProperties: ["unit", "unitPrice", "qty"] }) }),
+        name: S.string(), product: S.string(), brand: S.string(), group: S.enumString({ enum: PRODUCT_GROUPS }),
+        qty: S.number(), unit: S.string(), unitPrice: S.number(), total: S.number(),
+      }, optionalProperties: ["unit", "unitPrice", "qty", "brand"] }) }),
     },
-    optionalProperties: ["date", "store"],
+    optionalProperties: ["date", "store", "chain"],
   }),
 );
 
 /** Kredi kartı / banka ekstresi (PDF veya fotoğraf) içindeki hareketleri çıkarır. */
-export const scanStatement = (file) => askGemini(
+export const scanStatement = (file, categoryNames = []) => askGemini(
   `Bu bir Türk bankasına ait kredi kartı ekstresi veya hesap dökümü. İçindeki TÜM harcama/ödeme/iade hareketlerini sırayla çıkar.
 Her hareket için: tarih (YYYY-MM-DD), açıklama (işyeri adı), tutar (pozitif sayı, TL), tür:
 harcama/borç ise "expense", iade/ödeme/para girişi ise "income". Taksitli işlemlerde bu ekstreye düşen taksit tutarını yaz ve açıklamaya "taksit x/y" ekle.
-Dönem borcu, asgari ödeme, faiz oranı gibi özet satırlarını hareket olarak ekleme.`,
+Dönem borcu, asgari ödeme, faiz oranı gibi özet satırlarını hareket olarak ekleme.
+Her hareket için category alanına şu kategorilerden en uygununu yaz: ${categoryNames.join(", ") || "Diğer"}.`,
   file,
   (S) => S.object({ properties: {
     transactions: S.array({ items: S.object({ properties: {
       date: S.string(), description: S.string(), amount: S.number(), type: S.enumString({ enum: ["expense", "income"] }),
+      category: S.string(),
+    }, optionalProperties: ["category"] }) }),
+  } }),
+);
+
+async function askGeminiText(prompt, schemaFn) {
+  const { m, ai } = await aiModule();
+  const model = m.getGenerativeModel(ai, {
+    model: AI_MODEL,
+    generationConfig: { responseMimeType: "application/json", responseSchema: schemaFn(m.Schema) },
+  });
+  const res = await model.generateContent(prompt);
+  return JSON.parse(res.response.text());
+}
+
+/** İşyeri adlarını (ekstre açıklamaları) verilen kategorilere ayırır. Yalnızca işyeri adları gönderilir. */
+export async function categorizeMerchants(names, expenseCats, incomeCats) {
+  const out = {};
+  for (let i = 0; i < names.length; i += 120) {
+    const chunk = names.slice(i, i + 120);
+    const res = await askGeminiText(
+      `Aşağıdakiler Türkiye'deki banka/kredi kartı ekstresinden işyeri açıklamaları. Her birini en uygun kategoriye ata.
+Gider kategorileri: ${expenseCats.join(", ")}
+Gelir kategorileri: ${incomeCats.join(", ")}
+Satırın türü köşeli parantezde verildi; o türün kategorilerinden birini seç. Emin değilsen "Diğer" içeren kategoriyi seç.
+Ayrıca merchant alanına işyerinin okunur, sade adını yaz (örn. "MIGROS KADIKOY 3423" -> "Migros", "TRENDYOL.COM" -> "Trendyol").
+
+${chunk.map((n, j) => `${j + 1}. ${n}`).join("\n")}`,
+      (S) => S.object({ properties: { results: S.array({ items: S.object({ properties: {
+        index: S.integer(), category: S.string(), merchant: S.string(),
+      } }) }) } }),
+    );
+    (res.results || []).forEach((r) => {
+      const n = chunk[r.index - 1];
+      if (n) out[n] = { category: r.category, merchant: r.merchant };
+    });
+  }
+  return out;
+}
+
+/** Harcama özetinden tasarruf analizi ve strateji üretir. Ham kayıt değil, yalnızca özet gönderilir. */
+export const spendingStrategy = (summary) => askGeminiText(
+  `Sen Türkiye'de yaşayan bir ailenin bütçe danışmanısın. Aşağıda ailenin harcama özeti (JSON) var. Tutarlar ${summary.currency}.
+Somut, rakama dayalı, uygulanabilir bir analiz yap. Genel geçer tavsiye ("bütçe yapın") verme; verideki gerçek kalemlere atıf yap.
+Özellikle: artan kategoriler, en çok harcanan işyerleri, abonelikler, aynı ürünü farklı yerlerden pahalı alma ("kazık"),
+ürün gruplarında aşırılık, market sepeti alışkanlıkları ve gelir-gider dengesi.
+Her öneri için tahmini aylık tasarrufu (savingMonthly, sayı) ver. Türkçe yaz, samimi ama net ol.
+
+${JSON.stringify(summary)}`,
+  (S) => S.object({ properties: {
+    headline: S.string(),
+    score: S.integer(),
+    insights: S.array({ items: S.object({ properties: { title: S.string(), detail: S.string() } }) }),
+    actions: S.array({ items: S.object({ properties: {
+      title: S.string(), detail: S.string(), savingMonthly: S.number(),
     } }) }),
   } }),
 );

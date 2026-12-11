@@ -75,3 +75,9 @@ test("planlı, dövizli ve fişli işlemler + düzenli ödemeler", async () => {
   await assertFails(getDoc(doc(as("veli"), "users/ali/recurring/r1")));
   await assertSucceeds(setDoc(doc(db, "users/ali"), { rates: { USD: 42.5 }, balanceCurrency: "USD", openingBalance: 5000, openingDate: "2026-12-01" }));
 });
+
+test("işyeri kategori kuralları yalnızca sahibine açık", async () => {
+  await assertSucceeds(setDoc(doc(as("ali"), "users/ali/merchantRules/migros kadikoy"), { categoryId: "c1", name: "MIGROS KADIKOY" }));
+  await assertFails(setDoc(doc(as("ali"), "users/ali/merchantRules/x"), { categoryId: "c1", hack: true }));
+  await assertFails(getDoc(doc(as("veli"), "users/ali/merchantRules/migros kadikoy")));
+});

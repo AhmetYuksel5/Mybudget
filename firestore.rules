@@ -43,6 +43,15 @@ service cloud.firestore {
         allow create, update: if isOwner(uid) && validRecurring(request.resource.data);
       }
 
+      // Öğrenilmiş işyeri → kategori eşleşmeleri (kullanıcı bir kez düzeltince hatırlanır)
+      match /merchantRules/{key} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['categoryId', 'name', 'updatedAt'])
+          && str(request.resource.data.categoryId, 64)
+          && (!('name' in request.resource.data) || str(request.resource.data.name, 100));
+      }
+
       // Kategoriler (aylık bütçe limiti dahil)
       match /categories/{catId} {
         allow read, delete: if isOwner(uid);

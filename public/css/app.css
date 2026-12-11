@@ -217,3 +217,29 @@ dialog input[type=file] { margin: .5rem 0; }
   .ledger th, .ledger td { padding: .4rem .3rem; }
   .ledger td.desc { min-width: 92px; }
 }
+
+/* Analiz */
+.an-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.an-head select { width: auto; }
+.trend { display: flex; align-items: flex-end; gap: 2px; height: 150px; padding-top: 1.2rem; border-bottom: 1px solid var(--border); position: relative; }
+.trend .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; position: relative; cursor: pointer; }
+.trend .col i { display: block; width: 70%; max-width: 26px; background: var(--primary); border-radius: 4px 4px 0 0; min-height: 2px; opacity: .55; }
+.trend .col.sel i { opacity: 1; }
+.trend .col:hover i, .trend .col:focus i { opacity: 1; }
+.trend .col b { position: absolute; top: -1.2rem; font-size: .68rem; font-weight: 600; white-space: nowrap; display: none; color: var(--text); }
+.trend .col.sel b, .trend .col:hover b, .trend .col:focus b { display: block; }
+.trend-labels { display: flex; gap: 2px; }
+.trend-labels span { flex: 1; text-align: center; font-size: .65rem; color: var(--muted); padding-top: .25rem; }
+.delta { font-size: .75rem; font-weight: 600; margin-left: .3rem; }
+.delta.up { color: var(--expense); }
+.delta.down { color: var(--income); }
+.an-row { display: flex; justify-content: space-between; gap: .5rem; padding: .5rem 0; border-bottom: 1px solid var(--border); font-size: .9rem; }
+.an-row:last-child { border-bottom: 0; }
+.an-row small { color: var(--muted); display: block; }
+.an-row .r { text-align: right; white-space: nowrap; }
+.ai-out { margin-top: .75rem; }
+.ai-out .headline { font-weight: 700; margin: .5rem 0; }
+.ai-out .score { display: inline-block; padding: .15rem .5rem; border-radius: 99px; background: var(--bg); font-size: .8rem; margin-left: .3rem; }
+.ai-item { padding: .6rem .75rem; border-radius: 10px; background: var(--bg); margin: .4rem 0; font-size: .9rem; }
+.ai-item b { display: block; margin-bottom: .15rem; }
+.ai-item .save { color: var(--income); font-weight: 700; font-size: .85rem; }

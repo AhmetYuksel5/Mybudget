@@ -19,6 +19,7 @@ const state = {
   allTx: [], // tüm işlemler (gerçekleşen + planlanan)
   transactions: [], // seçili aydaki işlemler
   recurring: [],
+  merchantRules: {},
   month: monthKey(new Date()), // "YYYY-MM"
   view: "dashboard",
   editingId: null,
@@ -180,6 +181,8 @@ fb.watchAuth(async (user) => {
     state.categories = cats;
     render();
   }));
+  $("#an-ai-out").innerHTML = "";
+  unsub.push(fb.watchMerchantRules(user.uid, (r) => (state.merchantRules = r)));
   unsub.push(fb.watchRecurring(user.uid, (r) => {
     state.recurring = r;
     render();
@@ -219,6 +222,7 @@ $$("[data-nav]").forEach((b) => b.addEventListener("click", () => {
   state.view = b.dataset.nav;
   $$("[data-nav]").forEach((x) => x.classList.toggle("active", x === b));
   $$(".view").forEach((v) => (v.hidden = v.dataset.view !== state.view));
+  if (state.view === "budget") analysis?.render();
   window.scrollTo(0, 0);
 }));
 
@@ -244,6 +248,7 @@ function render() {
   renderMemberChips();
   renderLedger();
   renderRecurring();
+  if (state.view === "budget") analysis?.render();
 }
 
 const emptyLi = (msg) => `<li class="empty">${esc(msg)}</li>`;
@@ -632,7 +637,7 @@ function openVirtual(r, occ) {
 
 function itemsTable(items) {
   return `<table class="ledger"><tr><th>Ürün</th><th class="num">Miktar</th><th class="num">Birim</th><th class="num">Tutar</th></tr>${
-    items.map((i) => `<tr><td class="desc">${esc(i.name)}</td><td class="num">${i.qty ?? ""} ${esc(i.unit || "")}</td>
+    items.map((i) => `<tr><td class="desc">${esc(i.product || i.name)}<br><small class="muted">${esc(i.group || "")}${i.brand ? " · " + esc(i.brand) : ""}${i.product && i.product !== i.name ? " · " + esc(i.name) : ""}</small></td><td class="num">${i.qty ?? ""} ${esc(i.unit || "")}</td>
       <td class="num">${i.unitPrice != null ? num(i.unitPrice) : ""}</td><td class="num">${i.total != null ? num(i.total) : ""}</td></tr>`).join("")
   }</table>`;
 }
@@ -680,6 +685,9 @@ txForm.addEventListener("submit", async (e) => {
     toast("Gerçekleşti olarak kaydedildi");
   } else if (state.editingId) {
     p = fb.updateTransaction(uid, state.editingId, data);
+    const old = state.allTx.find((t) => t.id === state.editingId);
+    if (old && old.categoryId !== data.categoryId && (old.source === "import" || old.source === "receipt"))
+      fb.saveMerchantRule(uid, old.store || old.note, data.categoryId).catch(console.error); // bir dahakine hatırla
     toast("Güncellendi");
   } else {
     p = fb.addTransaction(uid, { ...data, source: "manual" });
@@ -730,7 +738,10 @@ $("#export-btn").addEventListener("click", async () => {
 });
 
 // ---------- PWA ----------
-import("./import.js").then((m) => m.setup({ fb, state, helpers: { $, $$, esc, toast, parseAmount, num, money, catById, todayStr, itemsTable } }));
+const helpers = { $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable };
+import("./import.js").then((m) => m.setup({ fb, state, helpers }));
+let analysis = null;
+import("./analysis.js").then((m) => { m.setup({ fb, state, helpers }); analysis = m; render(); });
 
 let installPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {

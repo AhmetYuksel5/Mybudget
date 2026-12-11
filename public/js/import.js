@@ -19,7 +19,29 @@ const KEYWORDS = [
   [/maaş|maas|ücret|salary/i, "Maaş"],
 ];
 
+/** Öğrenilmiş kural: önce tam eşleşme (ilk 2 kelime), sonra ilk kelime */
+function ruleCategory(text, type) {
+  const rules = ctx.state.merchantRules || {};
+  const key = ctx.fb.merchantKey(text);
+  const valid = (id) => ctx.state.categories.some((c) => c.id === id && c.type === type);
+  if (rules[key] && valid(rules[key].categoryId)) return rules[key].categoryId;
+  const first = key.split(" ")[0];
+  if (first && first.length >= 4) {
+    for (const [k, r] of Object.entries(rules)) if (k.split(" ")[0] === first && valid(r.categoryId)) return r.categoryId;
+  }
+  return null;
+}
+
+function catIdByName(name, type) {
+  const n = String(name || "").toLocaleLowerCase("tr").trim();
+  const cats = ctx.state.categories.filter((c) => c.type === type);
+  return (cats.find((c) => c.name.toLocaleLowerCase("tr") === n) || cats.find((c) => n && c.name.toLocaleLowerCase("tr").includes(n)))?.id || null;
+}
+
 function guessCategory(text, type) {
+  text = String(text || "").replace(/İ/g, "I").replace(/ı/g, "i"); // "MİGROS" -> "MIGROS"
+  const learned = ruleCategory(text, type);
+  if (learned) return learned;
   const cats = ctx.state.categories.filter((c) => c.type === type);
   for (const [re, name] of KEYWORDS) {
     if (re.test(text)) {
@@ -134,22 +156,65 @@ function applyMapping() {
 function finishParse() {
   const { $, esc, num } = ctx.helpers;
   const existing = new Set(ctx.state.allTx.map((t) => `${t.date}|${t.amount}|${t.type}`));
+  const receipts = ctx.state.allTx.filter((t) => t.source === "receipt");
   parsed.forEach((p) => {
-    p.dup = existing.has(`${p.date}|${p.amount}|${p.type}`);
+    // Aynı gün aynı tutar ya da ±3 gün içinde aynı tutarlı fiş = zaten kayıtlı
+    p.dup = existing.has(`${p.date}|${p.amount}|${p.type}`)
+      || (p.type === "expense" && receipts.some((r) => Math.abs(r.amount - p.amount) < 0.01 && dayDiff(r.date, p.date) <= 3));
     p.include = !p.dup;
-    p.categoryId = guessCategory(p.note, p.type);
+    p.learned = !!ruleCategory(p.note, p.type);
+    p.categoryId = (p.aiCategory && catIdByName(p.aiCategory, p.type)) || guessCategory(p.note, p.type);
+    p.changed = false;
   });
+  renderPreview();
+}
+
+const dayDiff = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+
+function renderPreview() {
+  const { $, esc, num } = ctx.helpers;
   const catOpts = (p) => ctx.state.categories.filter((c) => c.type === p.type)
     .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("");
   $("#import-preview").innerHTML = `<tr><th></th><th>Tarih</th><th>Açıklama</th><th>Kategori</th><th class="num">Tutar</th></tr>` +
     parsed.map((p, i) => `<tr class="${p.dup ? "dup" : ""}">
       <td><input type="checkbox" data-inc="${i}" ${p.include ? "checked" : ""} /></td>
-      <td>${esc(p.date)}</td><td class="desc">${esc(p.note)}</td>
+      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || p.note)}${p.merchant ? `<br><small class="muted">${esc(p.note)}</small>` : ""}${p.learned ? ' <span class="tag">öğrenildi</span>' : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}</td>
       <td><select data-cat="${i}">${catOpts(p)}</select></td>
       <td class="num ${p.type === "income" ? "in" : "out"}">${p.type === "income" ? "+" : "−"}${num(p.amount)}</td></tr>`).join("");
   const dups = parsed.filter((p) => p.dup).length;
   $("#import-status").textContent = `${parsed.length} hareket bulundu` + (dups ? `, ${dups} tanesi zaten kayıtlı görünüyor (işaretsiz).` : ".");
   $("#import-save").disabled = parsed.length === 0;
+  $("#import-ai").hidden = parsed.length === 0;
+}
+
+/** Kuralla eşleşmeyen satırları yapay zekâya kategorilet */
+async function aiCategorize() {
+  const { $, toast } = ctx.helpers;
+  const todo = parsed.filter((p) => !p.learned);
+  if (!todo.length) return toast("Tüm satırlar zaten öğrenilmiş kurallarla eşleşti");
+  const names = [...new Set(todo.map((p) => `[${p.type === "income" ? "gelir" : "gider"}] ${p.note}`))];
+  const cats = ctx.state.categories;
+  $("#import-ai").disabled = true;
+  $("#import-status").textContent = `Yapay zeka ${names.length} işyerini sınıflandırıyor…`;
+  try {
+    const res = await ctx.fb.categorizeMerchants(names,
+      cats.filter((c) => c.type === "expense").map((c) => c.name), cats.filter((c) => c.type === "income").map((c) => c.name));
+    let n = 0;
+    todo.forEach((p) => {
+      const r = res[`[${p.type === "income" ? "gelir" : "gider"}] ${p.note}`];
+      if (!r) return;
+      const id = catIdByName(r.category, p.type);
+      if (id) { p.categoryId = id; n++; }
+      if (r.merchant) p.merchant = r.merchant.slice(0, 60);
+    });
+    renderPreview();
+    $("#import-status").textContent = `${n} satır yapay zeka ile kategorilendi. Yanlış olanı düzelt; düzelttiklerini uygulama hatırlar.`;
+  } catch (err) {
+    console.error(err);
+    $("#import-status").textContent = "Sınıflandırılamadı: " + aiError(err);
+  } finally {
+    $("#import-ai").disabled = false;
+  }
 }
 
 // ---------- Kurulum ----------
@@ -183,9 +248,9 @@ export function setup(c) {
         setupMapping();
       } else {
         $("#import-status").textContent = "Yapay zeka ekstreyi okuyor… (birkaç saniye sürebilir)";
-        const res = await c.fb.scanStatement(file);
+        const res = await c.fb.scanStatement(file, c.state.categories.map((x) => x.name));
         parsed = (res.transactions || [])
-          .map((t) => ({ date: parseDate(t.date), note: String(t.description || "").slice(0, 200), amount: Math.round(Math.abs(t.amount) * 100) / 100, type: t.type === "income" ? "income" : "expense" }))
+          .map((t) => ({ date: parseDate(t.date), note: String(t.description || "").slice(0, 200), amount: Math.round(Math.abs(t.amount) * 100) / 100, type: t.type === "income" ? "income" : "expense", aiCategory: t.category }))
           .filter((t) => t.date && t.amount > 0);
         finishParse();
       }
@@ -197,15 +262,26 @@ export function setup(c) {
   ["#map-date", "#map-desc", "#map-amount", "#map-credit", "#map-sign"].forEach((s) => $(s).addEventListener("change", applyMapping));
   $("#import-preview").addEventListener("change", (e) => {
     if (e.target.dataset.inc) parsed[+e.target.dataset.inc].include = e.target.checked;
-    if (e.target.dataset.cat) parsed[+e.target.dataset.cat].categoryId = e.target.value;
+    if (e.target.dataset.cat) {
+      const p = parsed[+e.target.dataset.cat];
+      p.categoryId = e.target.value;
+      p.changed = true;
+    }
   });
+  $("#import-ai").addEventListener("click", aiCategorize);
 
   $("#import-save").addEventListener("click", async () => {
     const member = $("#import-member").value;
     const currency = $("#import-currency").value;
     const list = parsed.filter((p) => p.include && p.categoryId).map((p) => ({
-      type: p.type, amount: p.amount, currency, categoryId: p.categoryId, date: p.date, note: p.note, member, planned: false, source: "import",
+      type: p.type, amount: p.amount, currency, categoryId: p.categoryId, date: p.date,
+      note: (p.merchant && !p.note.toLocaleLowerCase("tr").startsWith(p.merchant.toLocaleLowerCase("tr")) ? `${p.merchant} · ${p.note}` : p.note).slice(0, 200),
+      member, planned: false, source: "import",
     }));
+    // Kullanıcının elle düzelttiği kategorileri öğren
+    const learn = new Map();
+    parsed.filter((p) => p.changed).forEach((p) => learn.set(c.fb.merchantKey(p.note), p));
+    learn.forEach((p) => c.fb.saveMerchantRule(c.state.user.uid, p.note, p.categoryId).catch(console.error));
     if (!list.length) return toast("Seçili satır yok");
     $("#import-save").disabled = true;
     try {
@@ -265,15 +341,29 @@ export function setup(c) {
     if (!(total > 0)) return toast("Toplam geçersiz");
     const store = $("#r-store").value.trim();
     const items = receipt.items.map((i) => ({
-      name: String(i.name || "").slice(0, 120), qty: Number(i.qty) || null, unit: String(i.unit || "").slice(0, 10),
-      unitPrice: Number(i.unitPrice) || null, total: Number(i.total) || null,
+      name: String(i.name || "").slice(0, 120), product: String(i.product || i.name || "").slice(0, 80),
+      brand: String(i.brand || "").slice(0, 40), group: String(i.group || "Diğer").slice(0, 40),
+      qty: Number(i.qty) || null, unit: String(i.unit || "").slice(0, 10),
+      unitPrice: Number(i.unitPrice) || (Number(i.total) && Number(i.qty) ? Math.round((i.total / i.qty) * 100) / 100 : null),
+      total: Number(i.total) || null,
     }));
+    const date = $("#r-date").value;
+    const chain = String(receipt.chain || store).slice(0, 100);
     try {
-      await c.fb.addTransaction(c.state.user.uid, {
-        type: "expense", amount: total, currency: "TRY", categoryId: $("#r-cat").value, date: $("#r-date").value,
-        note: store ? `${store} fişi` : "Fiş", store: store.slice(0, 100), items, member: "", planned: false, source: "receipt",
-      });
-      toast("Fiş kaydedildi");
+      // Bu alışveriş ekstreden zaten geldiyse (±3 gün, aynı tutar) yeni kayıt açma, ürünleri ona ekle
+      const match = c.state.allTx.find((t) => t.type === "expense" && !t.items?.length && !t.planned
+        && Math.abs(t.amount - total) < 0.01 && Math.abs((new Date(t.date) - new Date(date)) / 86400000) <= 3);
+      if (match && confirm(`Bu fiş ekstredeki "${match.note || ""}" (${match.date}) harcamasıyla eşleşti. Ürünler o kayda eklensin mi? (Çift sayılmaz)`)) {
+        // Ekstre kaydının kategorisini koru; ürünler ve mağaza eklenir
+        await c.fb.updateTransaction(c.state.user.uid, match.id, { store: chain, items });
+        toast("Ürünler ekstre kaydına eklendi");
+      } else {
+        await c.fb.addTransaction(c.state.user.uid, {
+          type: "expense", amount: total, currency: "TRY", categoryId: $("#r-cat").value, date,
+          note: store ? `${store} fişi` : "Fiş", store: chain, items, member: "", planned: false, source: "receipt",
+        });
+        toast("Fiş kaydedildi");
+      }
       rdlg.close();
     } catch (err) {
       toast("Hata: " + (err.code || err.message));
