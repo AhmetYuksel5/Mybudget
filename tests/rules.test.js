@@ -9,7 +9,7 @@ const tx = { type: "expense", amount: 125.5, categoryId: "c1", date: "2026-12-01
 
 before(async () => {
   env = await initializeTestEnvironment({
-    projectId: "demo-butcem",
+    projectId: "demo-my-budget",
     firestore: { rules: readFileSync("firestore.rules", "utf8") },
   });
 });

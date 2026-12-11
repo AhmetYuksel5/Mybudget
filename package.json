@@ -1,10 +1,10 @@
 {
-  "name": "aile-butcem",
+  "name": "my-budget",
   "private": true,
   "type": "module",
   "scripts": {
-    "serve": "firebase emulators:start --project demo-butcem",
-    "test": "firebase emulators:exec --only firestore --project demo-butcem \"node --test tests/*.test.js\"",
+    "serve": "firebase emulators:start --project demo-my-budget",
+    "test": "firebase emulators:exec --only firestore --project demo-my-budget \"node --test tests/*.test.js\"",
     "deploy": "firebase deploy --only hosting,firestore"
   },
   "devDependencies": {

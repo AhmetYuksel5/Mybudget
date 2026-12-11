@@ -16,7 +16,7 @@ const useEmulator = ["localhost", "127.0.0.1"].includes(location.hostname) && !f
 
 async function loadConfig() {
   if (firebaseConfig.apiKey && firebaseConfig.projectId) return firebaseConfig;
-  if (useEmulator) return { apiKey: "demo-key", projectId: "demo-butcem", authDomain: "localhost", appId: "demo" };
+  if (useEmulator) return { apiKey: "demo-key", projectId: "demo-my-budget", authDomain: "localhost", appId: "demo" };
   // Firebase Hosting üzerinde çalışırken ayarlar otomatik sağlanır.
   const res = await fetch("/__/firebase/init.json");
   if (!res.ok) throw new Error("Firebase ayarları bulunamadı. public/js/firebase-config.js dosyasını doldur.");
@@ -165,7 +165,7 @@ export const addRecurring = (uid, data) => addDoc(recCol(uid), { ...data, create
 export const updateRecurring = (uid, id, data) => updateDoc(doc(recCol(uid), id), { ...data, updatedAt: serverTimestamp() });
 export const deleteRecurring = (uid, id) => deleteDoc(doc(recCol(uid), id));
 
-// ---------- Yapay zekâ ile fiş / ekstre okuma (Firebase AI Logic + Gemini) ----------
+// ---------- Yapay zeka ile fiş / ekstre okuma (Firebase AI Logic + Gemini) ----------
 let _ai;
 async function aiModule() {
   if (!_ai) {

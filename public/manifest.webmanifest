@@ -1,7 +1,7 @@
 {
-  "name": "Aile Bütçem",
-  "short_name": "Bütçem",
-  "description": "Kişisel ve aile bütçesi takibi",
+  "name": "My Budget",
+  "short_name": "My Budget",
+  "description": "Kişisel bütçe takibi",
   "lang": "tr",
   "start_url": "/",
   "scope": "/",

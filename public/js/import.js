@@ -182,7 +182,7 @@ export function setup(c) {
         sheetRows = await readSheet(file);
         setupMapping();
       } else {
-        $("#import-status").textContent = "Yapay zekâ ekstreyi okuyor… (birkaç saniye sürebilir)";
+        $("#import-status").textContent = "Yapay zeka ekstreyi okuyor… (birkaç saniye sürebilir)";
         const res = await c.fb.scanStatement(file);
         parsed = (res.transactions || [])
           .map((t) => ({ date: parseDate(t.date), note: String(t.description || "").slice(0, 200), amount: Math.round(Math.abs(t.amount) * 100) / 100, type: t.type === "income" ? "income" : "expense" }))
@@ -284,7 +284,7 @@ export function setup(c) {
 function aiError(err) {
   const m = String(err?.message || err);
   if (/api-not-enabled|not enabled|SERVICE_DISABLED|firebasevertexai|firebaseml/i.test(m))
-    return "Yapay zekâ özelliği Firebase'de açık değil (Firebase Console > AI Logic > Başlayın).";
-  if (/quota|429|RESOURCE_EXHAUSTED/i.test(m)) return "Yapay zekâ kotası doldu, biraz sonra tekrar dene.";
+    return "Yapay zeka özelliği Firebase'de açık değil (Firebase Console > AI Logic > Başlayın).";
+  if (/quota|429|RESOURCE_EXHAUSTED/i.test(m)) return "Yapay zeka kotası doldu, biraz sonra tekrar dene.";
   return m.slice(0, 200);
 }

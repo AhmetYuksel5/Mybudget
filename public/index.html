@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Aile Bütçem</title>
-  <meta name="description" content="Kişisel ve aile bütçesi takibi" />
+  <title>My Budget</title>
+  <meta name="description" content="Kişisel bütçe takibi" />
   <meta name="theme-color" content="#0f766e" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Bütçem" />
+  <meta name="apple-mobile-web-app-title" content="My Budget" />
   <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>
@@ -23,7 +23,7 @@
   <section id="auth-screen" class="auth" hidden>
     <div class="auth-card">
       <img src="/icons/icon.svg" alt="" class="auth-logo" width="64" height="64" />
-      <h1>Aile Bütçem</h1>
+      <h1>My Budget</h1>
       <p class="muted">Gelir ve giderlerini takip et. Verilerin yalnızca sana aittir.</p>
 
       <button id="google-btn" class="btn btn-google" type="button">
@@ -266,7 +266,7 @@
     <form method="dialog" id="import-form">
       <h3>Ekstre yükle</h3>
       <p class="muted small">Bankanın verdiği <b>Excel / CSV</b> dosyasını ya da <b>PDF / fotoğraf</b> ekstreyi seç.
-        Excel/CSV telefonda okunur; PDF/fotoğraf yapay zekâ ile okunur.</p>
+        Excel/CSV telefonda okunur; PDF/fotoğraf yapay zeka ile okunur.</p>
       <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,image/*" />
       <div id="import-mapping" hidden>
         <div class="rates">

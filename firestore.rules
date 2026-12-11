@@ -2,7 +2,7 @@ rules_version = '2';
 
 // Her kullanıcının verisi yalnızca users/{uid}/... altında durur.
 // Bir kullanıcı SADECE kendi uid'sine ait belgeleri okuyup yazabilir.
-// Başka kullanıcının verisine erişim kuralsal olarak imkânsızdır.
+// Başka kullanıcının verisine erişim kuralsal olarak imkansızdır.
 service cloud.firestore {
   match /databases/{database}/documents {
 

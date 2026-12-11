@@ -1,4 +1,4 @@
-# Aile Bütçem
+# My Budget
 
 A personal and family budget app. It's a web app (PWA) that runs on Firebase. It can be installed from the browser to the home screen on Android and iOS, and later packaged for the stores.
 
@@ -48,7 +48,7 @@ Be sure to set a **Budget alert** in Google Cloud (e.g. $10/month).
 
 ## Setup
 
-See **[docs/COWORK_PROMPT.md](docs/COWORK_PROMPT.md)** for the step-by-step setup. In short:
+Setup in short:
 
 ```bash
 npm install
