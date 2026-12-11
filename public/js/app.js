@@ -37,6 +37,29 @@ function todayStr() {
   const d = new Date();
   return `${monthKey(d)}-${String(d.getDate()).padStart(2, "0")}`;
 }
+// ---------- Dönem (ayın başlangıç günü ayarı) ----------
+// Bir dönem, başladığı ayın anahtarıyla anılır: başlangıç günü 15 ise "2026-12" = 15 Ara – 14 Oca.
+const pad2 = (n) => String(n).padStart(2, "0");
+const isoDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const startDay = () => Math.min(28, Math.max(1, Number(state.profile.periodStartDay) || 1));
+function periodRange(key) {
+  const sd = startDay();
+  const [y, m] = key.split("-").map(Number);
+  return { start: isoDate(new Date(y, m - 1, sd)), end: isoDate(new Date(y, m, sd - 1)) };
+}
+function periodOf(ds) {
+  const d = Number(ds.slice(8, 10));
+  return d >= startDay() ? ds.slice(0, 7) : shiftMonth(ds.slice(0, 7), -1);
+}
+const inPeriod = (ds, key) => { const r = periodRange(key); return ds >= r.start && ds <= r.end; };
+function periodLabel(key) {
+  const [y, m] = key.split("-").map(Number);
+  if (startDay() === 1) return new Date(y, m - 1, 1).toLocaleDateString("tr-TR", { month: "long", year: "numeric" });
+  const r = periodRange(key);
+  const f = (ds, year) => { const [a, b, c] = ds.split("-").map(Number); return new Date(a, b - 1, c).toLocaleDateString("tr-TR", year ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" }); };
+  return `${f(r.start)} – ${f(r.end, true)}`;
+}
+
 function shiftMonth(key, delta) {
   const [y, m] = key.split("-").map(Number);
   return monthKey(new Date(y, m - 1 + delta, 1));
@@ -175,7 +198,7 @@ fb.watchAuth(async (user) => {
   unsub.push(fb.watchProfile(user.uid, (p) => {
     state.profile = { currency: "TRY", members: [], rates: {}, ...p };
     fillSettings();
-    render();
+    subscribeMonth();
   }));
   unsub.push(fb.watchCategories(user.uid, (cats) => {
     state.categories = cats;
@@ -195,13 +218,14 @@ fb.watchAuth(async (user) => {
 });
 
 function subscribeMonth() {
+  // Kullanıcı başka bir döneme geçmediyse bugünün dönemini göster
+  if (!state.monthTouched) state.month = periodOf(todayStr());
   render();
-  const [y, m] = state.month.split("-").map(Number);
-  $("#month-label").textContent = new Date(y, m - 1, 1).toLocaleDateString("tr-TR", { month: "long", year: "numeric" });
+  $("#month-label").textContent = periodLabel(state.month);
 }
 
-$("#prev-month").addEventListener("click", () => { state.month = shiftMonth(state.month, -1); subscribeMonth(); });
-$("#next-month").addEventListener("click", () => { state.month = shiftMonth(state.month, 1); subscribeMonth(); });
+$("#prev-month").addEventListener("click", () => { state.month = shiftMonth(state.month, -1); state.monthTouched = true; subscribeMonth(); });
+$("#next-month").addEventListener("click", () => { state.month = shiftMonth(state.month, 1); state.monthTouched = true; subscribeMonth(); });
 $("#logout-btn").addEventListener("click", () => fb.logout());
 $("#delete-account-btn").addEventListener("click", async () => {
   if (!confirm("Hesabın ve tüm kayıtların kalıcı olarak silinecek. Bu işlem geri alınamaz. Devam edilsin mi?")) return;
@@ -230,7 +254,7 @@ $$("[data-nav]").forEach((b) => b.addEventListener("click", () => {
 function render() {
   if (!state.user) return;
   // Bu ayın listesi: en yeni üstte
-  state.transactions = state.allTx.filter((t) => t.date.startsWith(state.month)).sort((a, b) => b.date.localeCompare(a.date));
+  state.transactions = state.allTx.filter((t) => inPeriod(t.date, state.month)).sort((a, b) => b.date.localeCompare(a.date));
   const txs = state.transactions.filter((t) => !t.planned); // özet = gerçekleşenler
   const income = txs.filter((t) => t.type === "income").reduce((a, t) => a + conv(t.amount, t.currency), 0);
   const expense = txs.filter((t) => t.type === "expense").reduce((a, t) => a + conv(t.amount, t.currency), 0);
@@ -393,6 +417,8 @@ $("#member-list").addEventListener("click", async (e) => {
 // ---------- Ayarlar: para birimi, kur, açılış bakiyesi ----------
 function fillSettings() {
   const p = state.profile;
+  $("#period-start").value = String(startDay());
+  $("#period-example").textContent = startDay() === 1 ? "Şu an: takvim ayı (1'inden ayın son gününe)." : `Bu dönem: ${periodLabel(periodOf(todayStr()))}`;
   $("#currency").value = p.currency || "TRY";
   ["USD", "EUR", "GBP"].forEach((c) => {
     const el = $(`#rate-${c}`);
@@ -407,6 +433,13 @@ function fillSettings() {
   }
 }
 $("#currency").addEventListener("change", (e) => fb.saveProfile(state.user.uid, { currency: e.target.value }));
+$("#period-start").innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">${i + 1}${i === 0 ? " (takvim ayı)" : ""}</option>`).join("");
+$("#period-start").addEventListener("change", async (e) => {
+  const v = Number(e.target.value);
+  state.monthTouched = false; // bugünün dönemine dön
+  await fb.saveProfile(state.user.uid, { periodStartDay: v });
+  toast(v === 1 ? "Aylar takvim ayına göre" : `Aylar her ayın ${v}'inden başlıyor`);
+});
 ["USD", "EUR", "GBP"].forEach((c) => $(`#rate-${c}`).addEventListener("change", (e) => {
   const v = parseAmount(e.target.value);
   const rates = { ...(state.profile.rates || {}) };
@@ -437,7 +470,7 @@ $("#save-opening").addEventListener("click", async () => {
 /** Belirli ay aralığı için tüm hareketleri (gerçek + düzenli ödemelerden üretilen sanal) döndürür. */
 function buildEvents(untilMonth) {
   const events = state.allTx.map((t) => ({ ...t, kind: "tx" }));
-  const cur = monthKey(new Date());
+  const cur = periodRange(periodOf(todayStr())).start.slice(0, 7);
   for (const r of state.recurring) {
     // Sanal satırlar yalnızca bu aydan itibaren üretilir; geçmiş aylar gerçek kayıtlardan gelir.
     let m = r.startMonth > cur ? r.startMonth : cur;
@@ -464,11 +497,11 @@ function renderLedger() {
   const months = Number($("#ledger-range").value) || 3;
   const from = state.month;
   const to = shiftMonth(from, months - 1);
-  const start = `${from}-01`;
-  const end = `${to}-31`;
+  const start = periodRange(from).start;
+  const end = periodRange(to).end;
   const today = todayStr();
   const openDate = state.profile.openingDate || "0000-00-00";
-  const events = buildEvents(to).filter((e) => e.date >= openDate);
+  const events = buildEvents(end.slice(0, 7)).filter((e) => e.date >= openDate);
 
   let bal = Number(state.profile.openingBalance) || 0;
   let missingRate = false;
@@ -496,17 +529,20 @@ function renderLedger() {
   const showEmpty = $("#ledger-empty-days").checked;
   let runBal = startBal;
   const pushToday = () => { html += `<tr class="today-row"><td colspan="${ncol}">▼ Bugün (${esc(fmtDate(today))}) — bakiye ${esc(money(runBal))}</td></tr>`; todayShown = true; };
-  const emptyRow = (d) => `<tr><td>${d}</td><td class="desc"></td>${"<td></td>".repeat(2 + curs.length * 2)}<td class="num bal ${runBal < 0 ? "neg" : ""}">${esc(money(runBal, mainCur(), 0))}</td></tr>`;
+  const emptyRow = (d) => `<tr><td>${esc(d)}</td><td class="desc"></td>${"<td></td>".repeat(2 + curs.length * 2)}<td class="num bal ${runBal < 0 ? "neg" : ""}">${esc(money(runBal, mainCur(), 0))}</td></tr>`;
 
   const rowsByMonth = {};
-  rows.forEach((r) => (rowsByMonth[r.date.slice(0, 7)] ||= []).push(r));
+  rows.forEach((r) => (rowsByMonth[periodOf(r.date)] ||= []).push(r));
+  const crossMonth = startDay() !== 1;
   for (let m = from; m <= to; m = shiftMonth(m, 1)) {
-    const [y, mm] = m.split("-").map(Number);
-    html += `<tr class="month-row"><td colspan="${ncol}">${esc(new Date(y, mm - 1, 1).toLocaleDateString("tr-TR", { month: "long", year: "numeric" }))}</td></tr>`;
+    html += `<tr class="month-row"><td colspan="${ncol}">${esc(periodLabel(m))}</td></tr>`;
     const list = rowsByMonth[m] || [];
     let i = 0;
-    for (let d = 1; d <= daysIn(m); d++) {
-      const ds = `${m}-${String(d).padStart(2, "0")}`;
+    const pr = periodRange(m);
+    for (let dt = new Date(pr.start + "T12:00"); isoDate(dt) <= pr.end; dt.setDate(dt.getDate() + 1)) {
+      const ds = isoDate(dt);
+      // Dönem iki aya yayılıyorsa gün sütununda ay da yazsın ("3 Oca")
+      const d = crossMonth ? fmtDate(ds) : String(dt.getDate());
       if (!todayShown && ds > today) pushToday();
       let any = false;
       while (i < list.length && list[i].date === ds) {
@@ -542,7 +578,7 @@ function renderLedger() {
   $("#ledger-summary").innerHTML = `
     <div class="card stat balance"><span>Bugünkü bakiye</span><strong class="${nowBal < 0 ? "neg" : ""}">${esc(money(nowBal, mainCur(), 0))}</strong></div>
     <div class="card stat ${low.balance < 0 ? "expense" : "income"}"><span>En sıkışık gün</span><strong>${esc(money(low.balance, mainCur(), 0))}</strong><small>${esc(fmtDate(low.date))}${low.balance > 0 ? " · bu kadar serbest paran var" : " · açık veriyorsun!"}</small></div>
-    <div class="card stat balance"><span>Dönem sonu</span><strong class="${endBal < 0 ? "neg" : ""}">${esc(money(endBal, mainCur(), 0))}</strong><small>${esc(fmtDate(`${to}-${daysIn(to)}`))}</small></div>
+    <div class="card stat balance"><span>Dönem sonu</span><strong class="${endBal < 0 ? "neg" : ""}">${esc(money(endBal, mainCur(), 0))}</strong><small>${esc(fmtDate(end))}</small></div>
     ${missingRate ? `<p class="error" style="grid-column:1/-1">Bazı dövizli hareketlerin kuru girilmemiş; Ayarlar'dan kur gir.</p>` : ""}`;
   $$(".neg", $("#ledger-summary")).forEach((x) => x.classList.add("neg"));
 }
@@ -608,7 +644,7 @@ function openTx(tx = null, opts = {}) {
   fillCategoryOptions(type, tx?.categoryId);
   txForm.amount.value = tx ? String(tx.amount).replace(".", ",") : "";
   txForm.currency.value = tx?.currency || "TRY";
-  const defaultDate = state.month === monthKey(new Date()) ? todayStr() : `${state.month}-01`;
+  const defaultDate = inPeriod(todayStr(), state.month) ? todayStr() : periodRange(state.month).start;
   txForm.date.value = tx?.date || defaultDate;
   txForm.note.value = tx?.note || "";
   txForm.planned.checked = virtualCtx ? false : !!tx?.planned;
@@ -694,8 +730,9 @@ txForm.addEventListener("submit", async (e) => {
     toast("Eklendi");
   }
   dlg.close();
-  if (!data.date.startsWith(state.month) && state.view !== "ledger") {
-    state.month = data.date.slice(0, 7);
+  if (!inPeriod(data.date, state.month) && state.view !== "ledger") {
+    state.month = periodOf(data.date);
+    state.monthTouched = true;
     subscribeMonth();
   }
   p.catch((err) => toast("Kaydedilemedi: " + (err.code || err.message)));
@@ -738,7 +775,7 @@ $("#export-btn").addEventListener("click", async () => {
 });
 
 // ---------- PWA ----------
-const helpers = { $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable };
+const helpers = { $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));
 let analysis = null;
 import("./analysis.js").then((m) => { m.setup({ fb, state, helpers }); analysis = m; render(); });

@@ -81,3 +81,10 @@ test("işyeri kategori kuralları yalnızca sahibine açık", async () => {
   await assertFails(setDoc(doc(as("ali"), "users/ali/merchantRules/x"), { categoryId: "c1", hack: true }));
   await assertFails(getDoc(doc(as("veli"), "users/ali/merchantRules/migros kadikoy")));
 });
+
+test("ay başlangıç günü 1-28 arası olmalı", async () => {
+  const db = as("ali");
+  await assertSucceeds(setDoc(doc(db, "users/ali"), { periodStartDay: 15 }));
+  await assertFails(setDoc(doc(db, "users/ali"), { periodStartDay: 31 }));
+  await assertFails(setDoc(doc(db, "users/ali"), { periodStartDay: "15" }));
+});

@@ -33,7 +33,8 @@ export function compute() {
   const prevFrom = shift(from, -n);
   const prevTo = shift(from, -1);
   const real = state.allTx.filter((t) => !t.planned);
-  const inRange = (t, a, b) => t.date.slice(0, 7) >= a && t.date.slice(0, 7) <= b;
+  const { periodRange, periodOf, inPeriod } = ctx.helpers;
+  const inRange = (t, a, b) => t.date >= periodRange(a).start && t.date <= periodRange(b).end;
   const cur = real.filter((t) => inRange(t, from, to));
   const prev = real.filter((t) => inRange(t, prevFrom, prevTo));
   const amt = (t) => conv(t.amount, t.currency);
@@ -63,11 +64,11 @@ export function compute() {
   const merchants = Object.values(byM).sort((a, b) => b.value - a.value);
 
   // Abonelik tespiti: son 6 ayda ≥3 farklı ayda, tutarları birbirine yakın
-  const last6 = real.filter((t) => t.type === "expense" && t.date.slice(0, 7) >= shift(to, -5) && t.date.slice(0, 7) <= to);
+  const last6 = real.filter((t) => t.type === "expense" && inRange(t, shift(to, -5), to));
   const groups = {};
   last6.forEach((t) => (groups[merchantOf(t)] ||= []).push(t));
   const subs = Object.entries(groups).map(([name, list]) => {
-    const months = new Set(list.map((t) => t.date.slice(0, 7)));
+    const months = new Set(list.map((t) => periodOf(t.date)));
     const vals = list.map(amt);
     const min = Math.min(...vals), max = Math.max(...vals);
     return { name, months: months.size, avg: vals.reduce((a, b) => a + b, 0) / vals.length, stable: max <= min * 1.35, perMonth: list.length / months.size };
@@ -77,7 +78,7 @@ export function compute() {
   const trend = [];
   for (let i = 11; i >= 0; i--) {
     const m = shift(to, -i);
-    trend.push({ month: m, value: sum(real.filter((t) => t.type === "expense" && t.date.startsWith(m))) });
+    trend.push({ month: m, value: sum(real.filter((t) => t.type === "expense" && inPeriod(t.date, m))) });
   }
 
   // Fiş kalemleri (dönem içi)
@@ -111,7 +112,7 @@ export function compute() {
     const cheapest = list.reduce((a, b) => (b.up < a.up ? b : a));
     prices.push({ name: last.product || last.name, first, last, change: (last.up - first.up) / first.up, cheapest, n: list.length });
     // Dönem içindeki alımlardan en ucuzdan %15+ pahalı olanlar
-    list.filter((i) => i.date.slice(0, 7) >= from && i.date.slice(0, 7) <= to && i !== cheapest && i.up > cheapest.up * 1.15)
+    list.filter((i) => inRange(i, from, to) && i !== cheapest && i.up > cheapest.up * 1.15)
       .forEach((i) => ripoffs.push({ name: i.product || i.name, paid: i.up, store: i.store, date: i.date, best: cheapest.up, bestStore: cheapest.store, bestDate: cheapest.date,
         extra: (i.up - cheapest.up) * (Number(i.qty) || 1) }));
   }
@@ -131,7 +132,8 @@ export function render() {
     try { $("#an-ai-out").innerHTML = localStorage.getItem(`ai-report-${ctx.state.user.uid}`) || ""; } catch {}
   }
   const label = (m) => `${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
-  $("#an-period").textContent = d.from === d.to ? label(d.to) : `${label(d.from)} – ${label(d.to)}`;
+  const fd = (ds) => { const [y, m, dd] = ds.split("-").map(Number); return new Date(y, m - 1, dd).toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: "numeric" }); };
+  $("#an-period").textContent = `${fd(ctx.helpers.periodRange(d.from).start)} – ${fd(ctx.helpers.periodRange(d.to).end)}`;
   const delta = (cur, prev) => {
     if (!prev) return "";
     const p = ((cur - prev) / prev) * 100;

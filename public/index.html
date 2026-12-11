@@ -257,6 +257,15 @@
           <button class="btn btn-sm" id="fetch-rates" type="button">Güncel kurları getir</button>
         </div>
         <div class="card">
+          <h3>Ay başlangıç günü</h3>
+          <p class="muted small">Maaşın ayın 15'inde yatıyorsa 15 seç: her "ay" 15'inden ertesi ayın 14'üne kadar sayılır.
+            Özet, işlemler, döküm, bütçe limitleri ve analiz bu döneme göre hesaplanır.</p>
+          <label class="field"><span>Her ay şu günden başlasın</span>
+            <select id="period-start"></select>
+          </label>
+          <p class="muted small" id="period-example"></p>
+        </div>
+        <div class="card">
           <h3>Açılış bakiyesi</h3>
           <p class="muted small">Hareket dökümündeki bakiyenin başlangıcı: bu tarihteki toplam paran (tüm hesaplar, ana para biriminde).</p>
           <div class="rates">

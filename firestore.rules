@@ -23,7 +23,10 @@ service cloud.firestore {
       allow read, delete: if isOwner(uid);
       allow create, update: if isOwner(uid)
         && request.resource.data.keys().hasOnly(['displayName', 'email', 'currency', 'members', 'rates', 'balanceCurrency',
-                                                'openingBalance', 'openingDate', 'createdAt', 'updatedAt'])
+                                                'openingBalance', 'openingDate', 'periodStartDay', 'createdAt', 'updatedAt'])
+        && (!('periodStartDay' in request.resource.data)
+            || (request.resource.data.periodStartDay is int
+                && request.resource.data.periodStartDay >= 1 && request.resource.data.periodStartDay <= 28))
         && (!('rates' in request.resource.data) || request.resource.data.rates is map)
         && (!('openingBalance' in request.resource.data) || request.resource.data.openingBalance is number)
         && (!('openingDate' in request.resource.data) || isDate(request.resource.data.openingDate))
