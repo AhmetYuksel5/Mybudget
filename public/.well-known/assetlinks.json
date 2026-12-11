@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.web.mybudget0000.twa",
+        "sha256_cert_fingerprints": ["72:E0:E8:05:80:8E:92:B6:A4:87:A7:61:10:2C:77:84:50:8A:72:28:DB:64:E3:89:68:7B:F9:85:43:5C:88:AD"]
+      }
+    }]
