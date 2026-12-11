@@ -1,0 +1,52 @@
+# Kod GitHub'a gönderildiğinde siteyi ve Firestore kurallarını otomatik yayınlar.
+# Gerekli tek ayar: depo Secrets'ında FIREBASE_SERVICE_ACCOUNT (hizmet hesabı JSON anahtarı).
+name: Firebase'e yayınla
+
+on:
+  push:
+    branches: [main, claude/festive-fermi-mq17yq]
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - run: npm ci
+
+      - name: Güvenlik kuralı testleri
+        run: npm test
+
+      - name: Hizmet hesabı anahtarı
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA_JSON" ]; then echo "FIREBASE_SERVICE_ACCOUNT secret'ı eklenmemiş"; exit 1; fi
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+
+      - name: Yayınla (site + Firestore kuralları)
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: npx firebase deploy --only hosting,firestore --project my-budget-0000 --non-interactive --force
+
+      - name: Anahtarı sil
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
