@@ -8,12 +8,12 @@
 //
 // Bu değerler gizli değildir; güvenliği firestore.rules sağlar.
 export const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: "",
+  apiKey: "AIzaSyA-2HBbPEnKhWxnrIh-zkPU2lbnM9WEDho",
+  authDomain: "my-budget-0000.firebaseapp.com",
+  projectId: "my-budget-0000",
+  storageBucket: "my-budget-0000.firebasestorage.app",
+  messagingSenderId: "545205215647",
+  appId: "1:545205215647:web:e8eaacafbd58c7af915daa",
 };
 
 // Fiş / ekstre okuma için kullanılacak Gemini modeli (Firebase AI Logic).
