@@ -1,5 +1,6 @@
 # Kod GitHub'a gönderildiğinde siteyi ve Firestore kurallarını otomatik yayınlar.
-# Gerekli tek ayar: depo Secrets'ında FIREBASE_SERVICE_ACCOUNT (hizmet hesabı JSON anahtarı).
+# Anahtar gerekmez: GitHub, Google Cloud'a Workload Identity Federation ile bağlanır
+# (havuz: github, hizmet hesabı: github-deploy@my-budget-0000.iam.gserviceaccount.com).
 name: Firebase'e yayınla
 
 on:
@@ -13,6 +14,7 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   deploy:
@@ -35,18 +37,12 @@ jobs:
       - name: Güvenlik kuralı testleri
         run: npm test
 
-      - name: Hizmet hesabı anahtarı
-        env:
-          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          if [ -z "$SA_JSON" ]; then echo "FIREBASE_SERVICE_ACCOUNT secret'ı eklenmemiş"; exit 1; fi
-          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+      - name: Google Cloud'a anahtarsız giriş
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/545205215647/locations/global/workloadIdentityPools/github/providers/github
+          service_account: github-deploy@my-budget-0000.iam.gserviceaccount.com
+          create_credentials_file: true
 
       - name: Yayınla (site + Firestore kuralları)
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
         run: npx firebase deploy --only hosting,firestore --project my-budget-0000 --non-interactive --force
-
-      - name: Anahtarı sil
-        if: always()
-        run: rm -f "$RUNNER_TEMP/sa.json"
