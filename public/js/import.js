@@ -108,23 +108,35 @@ function applyMapping() {
 }
 
 // ---------- Ortak önizleme ----------
-const TAGS = { "öğrenildi": "öğrenildi", "fişten": "fişten", "sözlük": "tahmin", "yapay zeka": "tahmin" };
+const TAGS = { "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "sözlük": "tahmin", "yapay zeka": "tahmin" };
+const currentAccount = () => ctx.helpers.$("#import-account").value.trim().slice(0, 40);
 
 function finishParse() {
   // Aynı banka hareketi daha önce içe aktarıldıysa tekrar alınmaz
+  // Hesap adı biliniyorsa farklı hesaplardaki aynı tutarlı hareketler birbirinin tekrarı sayılmaz
+  const account = currentAccount();
   const imported = new Set(ctx.state.allTx.filter((t) => t.source === "import" || t.match === "both")
-    .map((t) => `${t.bankDate || t.date}|${t.amount}|${t.type}`));
-  const used = new Set();
+    .filter((t) => !account || !t.account || t.account === account)
+    .flatMap((t) => (t.type === "transfer" ? ["expense", "income"] : [t.type]).map((ty) => `${t.bankDate || t.date}|${t.amount}|${ty}`)));
+  const used = new Set(), usedPlan = new Set();
   parsed.forEach((p) => {
     p.dup = imported.has(`${p.date}|${p.amount}|${p.type}`);
     p.include = !p.dup;
-    p.match = null;
-    if (!p.dup) {
+    Object.assign(p, { match: null, pair: null, plan: null, transfer: false, why: "", changed: false });
+    if (p.dup) return pickCategory(p);
+    // 1) Transfer mi? (öğrenilmiş kural, kart ödemesi/nakit çekim gibi ifadeler, başka hesaptaki ters hareket)
+    const pair = cat.findTransferPair(p, account);
+    if (cat.ruleCategory(p.note, p.type) === cat.TRANSFER) Object.assign(p, { transfer: true, why: "öğrenildi" });
+    else if (cat.isTransferText(p.note)) Object.assign(p, { transfer: true, why: /atm|nakit|para c|bankamatik/i.test(p.note) ? "nakit çekim" : "kart ödemesi / hesaplar arası" });
+    else if (pair) Object.assign(p, { transfer: true, pair: pair.tx, why: `${pair.tx.account || "diğer hesap"}: ${pair.tx.bankNote || pair.tx.note}` });
+    if (!p.transfer) {
+      // 2) Fişle eşleşme (harcamalar)
       const m = cat.findReceiptFor(p, used);
       if (m) { p.match = m.tx; p.ambiguous = m.ambiguous; p.useMatch = !m.ambiguous; used.add(m.tx.id); }
+      // 3) Düzenli ödeme / planlı kayıt (maaş, kira, fatura…) gerçekleşti
+      if (!p.match) { const pl = cat.findPlannedFor(p, usedPlan); if (pl) { p.plan = pl; p.usePlan = true; usedPlan.add(pl.key); } }
     }
     pickCategory(p);
-    p.changed = false;
   });
   renderPreview();
   autoAi();
@@ -132,9 +144,12 @@ function finishParse() {
 
 /** Satırın kategorisi: öğrenilmiş kural → eşleşen fiş → sözlük → yapay zeka (sonradan) */
 function pickCategory(p) {
+  if (p.transfer) return Object.assign(p, { categoryId: cat.TRANSFER, src: "transfer" });
   const m = cat.merchantCategory(p.note, p.type);
+  if (m.id === cat.TRANSFER) return Object.assign(p, { transfer: true, why: "öğrenildi", categoryId: cat.TRANSFER, src: "transfer" });
   if (m.src === "öğrenildi") return Object.assign(p, { categoryId: m.id, src: m.src });
   if (p.match && p.useMatch) return Object.assign(p, { categoryId: p.match.categoryId, src: "fişten" });
+  if (p.plan && p.usePlan) return Object.assign(p, { categoryId: (p.plan.recurring || p.plan.planned).categoryId, src: "düzenli" });
   if (m.id) return Object.assign(p, { categoryId: m.id, src: m.src });
   const ai = p.aiCategory && cat.catIdByName(p.aiCategory, p.type);
   if (ai) return Object.assign(p, { categoryId: ai, src: "yapay zeka" });
@@ -144,20 +159,28 @@ function pickCategory(p) {
 function renderPreview() {
   const { $, esc, num } = ctx.helpers;
   const catOpts = (p) => ctx.state.categories.filter((c) => c.type === p.type)
-    .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("") + ctx.helpers.newCatOption;
+    .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("")
+    + `<option value="${cat.TRANSFER}" ${p.transfer ? "selected" : ""}>↔ Transfer (harcama/gelir değil)</option>` + ctx.helpers.newCatOption;
+  const planCell = (p, i) => !p.plan ? "" : `<br><label class="small"><input type="checkbox" data-plan="${i}" ${p.usePlan ? "checked" : ""} />
+      📅 planlıyla eşleştir: ${esc(p.plan.recurring ? `${p.plan.recurring.name} (${p.plan.occurrence})` : `${p.plan.planned.note || ""} · ${p.plan.planned.date}`)}</label>`;
+  const whyCell = (p) => p.transfer && p.why ? `<br><small class="muted">↔ ${esc(p.why)}</small>` : "";
   const matchCell = (p, i) => !p.match ? "" : `<br><label class="small"><input type="checkbox" data-match="${i}" ${p.useMatch ? "checked" : ""} />
       🧾 fişle eşleştir: ${esc(p.match.store || p.match.note || "")} · ${esc(p.match.date)}${p.match.splits ? " · bölünmüş" : ""}</label>${p.ambiguous ? ' <span class="tag warn">birden çok aday</span>' : ""}`;
   $("#import-preview").innerHTML = `<tr><th></th><th>Tarih</th><th>Açıklama</th><th>Kategori</th><th class="num">Tutar</th></tr>` +
     parsed.map((p, i) => `<tr class="${p.dup ? "dup" : ""}">
       <td><input type="checkbox" data-inc="${i}" ${p.include ? "checked" : ""} /></td>
-      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || p.note)}${p.merchant ? `<br><small class="muted">${esc(p.note)}</small>` : ""}${p.src && !p.changed ? ` <span class="tag">${TAGS[p.src]}</span>` : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}${matchCell(p, i)}</td>
+      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || p.note)}${p.merchant ? `<br><small class="muted">${esc(p.note)}</small>` : ""}${p.src && !p.changed ? ` <span class="tag">${TAGS[p.src]}</span>` : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}${matchCell(p, i)}${planCell(p, i)}${whyCell(p)}</td>
       <td><select data-cat="${i}" ${p.match && p.useMatch && p.match.splits && !p.changed ? "disabled" : ""}>${catOpts(p)}</select></td>
       <td class="num ${p.type === "income" ? "in" : "out"}">${p.type === "income" ? "+" : "−"}${num(p.amount)}</td></tr>`).join("");
   const dups = parsed.filter((p) => p.dup).length;
   const matched = parsed.filter((p) => p.match && p.useMatch).length;
   const pending = parsed.filter((p) => !p.src && !p.dup).length;
+  const transfers = parsed.filter((p) => p.transfer && p.include).length;
+  const plans = parsed.filter((p) => p.plan && p.usePlan && p.include).length;
   $("#import-status").textContent = `${parsed.length} hareket bulundu`
     + (matched ? `, ${matched} tanesi fişle eşleşti (tek kayıt olarak sayılır)` : "")
+    + (plans ? `, ${plans} tanesi planlı/düzenli kayıtla eşleşti` : "")
+    + (transfers ? `, ${transfers} tanesi transfer (harcama sayılmaz)` : "")
     + (dups ? `, ${dups} tanesi zaten kayıtlı (işaretsiz)` : "")
     + (pending ? `, ${pending} tanesi yapay zekaya soruluyor…` : ".");
   $("#import-save").disabled = parsed.length === 0;
@@ -210,6 +233,10 @@ export function setup(c) {
     $("#import-save").disabled = true;
     const members = c.state.profile.members || [];
     $("#import-member").innerHTML = `<option value="">—</option>` + members.map((m) => `<option>${esc(m)}</option>`).join("");
+    const accounts = [...new Set(c.state.allTx.map((t) => t.account).filter(Boolean))];
+    $("#import-accounts").innerHTML = accounts.map((a) => `<option value="${esc(a)}"></option>`).join("");
+    let last = ""; try { last = localStorage.getItem("lastAccount") || ""; } catch {}
+    $("#import-account").value = last;
     dlg.showModal();
   });
   $("#import-cancel").addEventListener("click", () => dlg.close());
@@ -240,6 +267,8 @@ export function setup(c) {
   };
   c.helpers.$$(".import-input").forEach((inp) => inp.addEventListener("change", onImportFile));
   ["#map-date", "#map-desc", "#map-amount", "#map-credit", "#map-sign"].forEach((s) => $(s).addEventListener("change", applyMapping));
+  // Hesap değişince tekrar ve transfer kontrolü yeniden yapılır
+  $("#import-account").addEventListener("change", () => parsed.length && finishParse());
   $("#import-preview").addEventListener("change", async (e) => {
     if (e.target.dataset.inc) parsed[+e.target.dataset.inc].include = e.target.checked;
     if (e.target.dataset.cat) {
@@ -249,6 +278,8 @@ export function setup(c) {
         id = await c.helpers.askNewCategory(p.type);
         if (!id) return renderPreview(); // vazgeçildi: eski seçim geri gelir
       }
+      p.transfer = id === cat.TRANSFER;
+      if (p.transfer && !p.why) p.why = "elle seçildi";
       p.categoryId = id;
       p.changed = true;
       // Aynı işyerinden gelen diğer satırlar da (elle seçilmediyse) aynı kategoriye geçer
@@ -257,11 +288,17 @@ export function setup(c) {
       if (key) parsed.forEach((o) => {
         if (o !== p && !o.changed && o.type === p.type && !(o.match && o.useMatch && o.match.splits)
           && c.fb.merchantKey(o.note) === key && o.categoryId !== p.categoryId) {
-          o.categoryId = p.categoryId; o.src = "öğrenildi"; n++;
+          o.categoryId = p.categoryId; o.transfer = p.transfer; o.why = p.transfer ? "öğrenildi" : ""; o.src = p.transfer ? "transfer" : "öğrenildi"; n++;
         }
       });
       renderPreview();
       if (n) toast(`Aynı yerden ${n} satır daha değişti`);
+    }
+    if (e.target.dataset.plan) {
+      const p = parsed[+e.target.dataset.plan];
+      p.usePlan = e.target.checked;
+      if (!p.changed) pickCategory(p);
+      renderPreview();
     }
     if (e.target.dataset.match) {
       const p = parsed[+e.target.dataset.match];
@@ -279,15 +316,31 @@ export function setup(c) {
     if (!rows.length) return toast("Seçili satır yok");
     const noteOf = (p) => (p.merchant && !p.note.toLocaleLowerCase("tr").startsWith(p.merchant.toLocaleLowerCase("tr")) ? `${p.merchant} · ${p.note}` : p.note).slice(0, 200);
     // Fişle eşleşen satır yeni kayıt açmaz: fiş kaydı bankayla teyit edilir
-    const toMatch = rows.filter((p) => p.match && p.useMatch);
-    const list = rows.filter((p) => !(p.match && p.useMatch)).map((p) => ({
-      type: p.type, amount: p.amount, currency, categoryId: p.categoryId, date: p.date,
-      note: noteOf(p), bankNote: p.note.slice(0, 200), match: "bank", member, planned: false, source: "import",
-    }));
+    const account = currentAccount();
+    try { localStorage.setItem("lastAccount", account); } catch {}
+    const useReceipt = (p) => !p.transfer && p.match && p.useMatch;
+    const usePlanned = (p) => !p.transfer && !useReceipt(p) && p.plan?.planned && p.usePlan;
+    const toMatch = rows.filter(useReceipt);
+    const toPlanned = rows.filter(usePlanned);
+    const list = rows.filter((p) => !useReceipt(p) && !usePlanned(p)).map((p) => {
+      const t = { type: p.transfer ? "transfer" : p.type, amount: p.amount, currency, categoryId: p.transfer ? cat.TRANSFER : p.categoryId,
+        date: p.date, note: noteOf(p), bankNote: p.note.slice(0, 200), match: "bank", member, planned: false, source: "import" };
+      if (account) t.account = account;
+      // Düzenli gelir/gider (maaş, kira…) bu ay gerçekleşti: planlanan satır gerçek kayda dönüşür
+      if (!p.transfer && p.plan?.recurring && p.usePlan) Object.assign(t, { recurringId: p.plan.recurring.id, occurrence: p.plan.occurrence });
+      return t;
+    });
+    // Başka hesaptaki karşılığı da transfere çevrilir (ör. kart ekstresindeki "ödeme" girişi)
+    const pairs = rows.filter((p) => p.transfer && p.pair && p.pair.type !== "transfer").map((p) => p.pair.id);
     $("#import-save").disabled = true;
     try {
+      await Promise.all(toPlanned.map((p) => c.fb.updateTransaction(uid, p.plan.planned.id, {
+        planned: false, date: p.date, amount: p.amount, bankNote: p.note.slice(0, 200), match: "bank", source: "import",
+        ...(p.changed ? { categoryId: p.categoryId } : {}), ...(account ? { account } : {}),
+      })));
+      if (pairs.length) await c.fb.setCategoryMany(uid, [...new Set(pairs)], cat.TRANSFER, "transfer");
       await Promise.all(toMatch.map((p) => {
-        const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, amount: p.amount };
+        const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, amount: p.amount, ...(account ? { account } : {}) };
         // Kullanıcı kategoriyi elle değiştirdiyse fişin bölünmesi kaldırılır
         if (p.changed) Object.assign(upd, { categoryId: p.categoryId, splits: c.fb.removeField() });
         if (member && !p.match.member) upd.member = member;
@@ -297,8 +350,10 @@ export function setup(c) {
       // Kaydedilen her satırdan öğren (aynı işyeri bir kez)
       const learn = new Map();
       rows.forEach((p) => learn.set(c.fb.merchantKey(p.note), p));
-      learn.forEach((p, key) => key && cat.learnMerchant(p.note, p.categoryId));
-      toast(`${list.length} hareket eklendi` + (toMatch.length ? `, ${toMatch.length} fiş bankayla teyit edildi` : ""));
+      learn.forEach((p, key) => key && cat.learnMerchant(p.note, p.transfer ? cat.TRANSFER : p.categoryId));
+      const nT = rows.filter((p) => p.transfer).length;
+      toast(`${list.length} hareket eklendi` + (toMatch.length ? `, ${toMatch.length} fiş bankayla teyit edildi` : "")
+        + (toPlanned.length ? `, ${toPlanned.length} planlı kayıt gerçekleşti` : "") + (nT ? `, ${nT} transfer` : ""));
       dlg.close();
     } catch (err) {
       toast("Hata: " + (err.code || err.message));

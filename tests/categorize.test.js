@@ -82,3 +82,32 @@ test("kategori değişince aynı işyerinin diğer kayıtları bulunur", () => {
   ];
   assert.deepEqual(cat.similarTx(state.allTx[0], "market").map((t) => t.id), ["b"]);
 });
+
+test("kart borcu ödemesi, nakit çekim ve hesaplar arası para transfer sayılır", () => {
+  for (const t of ["KREDI KARTI ODEMESI 5528****1234", "Kredi Kartı Borç Ödeme", "ATM NAKIT CEKIM", "ODEMENIZ ICIN TESEKKUR EDERIZ", "HESAPLAR ARASI VIRMAN"])
+    assert.equal(cat.isTransferText(t), true, t);
+  for (const t of ["MIGROS 4512 KADIKOY", "NETFLIX.COM", "SHELL OTOMATIK"]) assert.equal(cat.isTransferText(t), false, t);
+  state.merchantRules = { "ahmet yuksel": { categoryId: "transfer", count: 2 } };
+  assert.equal(cat.ruleCategory("AHMET YUKSEL FAST", "expense"), "transfer");
+});
+
+test("başka hesaptaki ters hareket transferin karşılığı olarak bulunur", () => {
+  state.allTx = [
+    { id: "k1", type: "income", amount: 15000, date: "2026-12-05", source: "import", account: "Bonus kart", note: "ODEME - TESEKKURLER" },
+    { id: "k2", type: "income", amount: 15000, date: "2026-12-05", source: "import", account: "Garanti hesap", note: "MAAS" },
+  ];
+  const row = { type: "expense", amount: 15000, date: "2026-12-05", note: "KK BORC ODEME" };
+  assert.equal(cat.findTransferPair(row, "Garanti hesap").tx.id, "k1");
+  assert.equal(cat.findTransferPair({ ...row, amount: 999 }, "Garanti hesap"), null);
+});
+
+test("banka hareketi düzenli ödemenin bu ayki tekrarını ya da planlı kaydı gerçekleştirir", () => {
+  state.recurring = [{ id: "r1", name: "Maaş", type: "income", amount: 30000, currency: "TRY", categoryId: "maas", day: 15, startMonth: "2026-12", endMonth: null, skips: [] }];
+  state.allTx = [{ id: "p1", type: "expense", amount: 1200, date: "2026-12-20", planned: true, categoryId: "diger", note: "Elektrik" }];
+  const m = cat.findPlannedFor({ type: "income", amount: 30000, date: "2026-12-14" });
+  assert.equal(m.recurring.id, "r1"); assert.equal(m.occurrence, "2026-12");
+  assert.equal(cat.findPlannedFor({ type: "income", amount: 30000, date: "2026-12-28" }), null); // 13 gün uzak
+  state.allTx.push({ id: "x", recurringId: "r1", occurrence: "2026-12", type: "income", amount: 30000, date: "2026-12-15" });
+  assert.equal(cat.findPlannedFor({ type: "income", amount: 30000, date: "2026-12-14" }), null); // bu ay zaten gerçekleşmiş
+  assert.equal(cat.findPlannedFor({ type: "expense", amount: 1215, date: "2026-12-19" }).planned.id, "p1"); // %2 içinde
+});

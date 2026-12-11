@@ -397,6 +397,7 @@
       <div class="segmented">
         <label><input type="radio" name="type" value="expense" checked /><span>Gider</span></label>
         <label><input type="radio" name="type" value="income" /><span>Gelir</span></label>
+        <label><input type="radio" name="type" value="transfer" /><span>Transfer</span></label>
       </div>
       <div class="row2">
         <label class="field grow"><span>Tutar</span>
@@ -454,6 +455,7 @@
         </label>
       </div>
       <div class="rates">
+        <label class="field"><span>Hesap / kart</span><input id="import-account" list="import-accounts" maxlength="40" placeholder="ör. Garanti hesap, Bonus kart" /><datalist id="import-accounts"></datalist></label>
         <label class="field"><span>Kim?</span><select id="import-member"></select></label>
         <label class="field"><span>Birim</span><select id="import-currency"><option>TRY</option><option>USD</option><option>EUR</option></select></label>
       </div>

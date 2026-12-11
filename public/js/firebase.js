@@ -317,10 +317,10 @@ export async function addTransaction(uid, data) {
   return ref;
 }
 /** Birden çok işlemin kategorisini tek seferde değiştirir (benzer işyerleri) */
-export async function setCategoryMany(uid, ids, categoryId) {
+export async function setCategoryMany(uid, ids, categoryId, type) {
   const entries = await Promise.all(ids.map(async (id) => {
     const ref = doc(txCol(uid), id);
-    return [ref, merge(await current(ref), { categoryId, updatedAt: Date.now() })];
+    return [ref, merge(await current(ref), { categoryId, ...(type ? { type } : {}), updatedAt: Date.now() })];
   }));
   await batchPut(entries);
 }

@@ -31,6 +31,11 @@ const GROUP_CATS = {
   "Alkol-Tütün": ["Alkol-Tütün", "Sigara", "Market"],
 };
 
+export const TRANSFER = "transfer"; // transfer işlemlerinin sabit kategori kimliği
+// Harcama ya da gelir olmayan para hareketleri: kart borcu ödemesi, kendi hesapların arası, nakit çekim, yatırım
+const TRANSFER_RE = /kredi ?kart[ıi]?(n[ıi]n)? ?(borc|borç)?[uü]? ?(ode|öde)|kart (ode|öde)m|kk ?(ode|öde)|(ode|öde)me.{0,12}(tesekkur|teşekkür)|hesaplar ?aras[ıi]|virman|kendi hesab|\batm\b|nakit (cek|çek)|para (cek|çek)|bankamatik|vadeli hesab|yat[ıi]r[ıi]m hesab|(doviz|döviz) (al|sat)|kart borcu/i;
+export const isTransferText = (text) => TRANSFER_RE.test(String(text || "").replace(/İ/g, "I").replace(/ı/g, "i"));
+
 const catsOf = (type) => ctx.state.categories.filter((c) => c.type === type);
 const validCat = (id, type) => !!id && ctx.state.categories.some((c) => c.id === id && c.type === type);
 const lower = (s) => String(s || "").toLocaleLowerCase("tr");
@@ -49,6 +54,7 @@ export function ruleCategory(text, type) {
   const rules = ctx.state.merchantRules || {};
   const key = ctx.fb.merchantKey(text);
   if (!key) return null;
+  if (rules[key]?.categoryId === TRANSFER) return TRANSFER; // kullanıcı bunu transfer olarak öğretmiş
   if (rules[key] && validCat(rules[key].categoryId, type)) return rules[key].categoryId;
   const first = key.split(" ")[0];
   if (first.length < 4) return null;
@@ -199,3 +205,41 @@ export function similarTx(t, categoryId) {
     && !o.splits?.length && o.categoryId !== categoryId
     && [o.store, o.bankNote, o.note].some((x) => keys.has(ctx.fb.merchantKey(x))));
 }
+
+// ---------- Banka hesabı ↔ kart ↔ düzenli ödemeler ----------
+const TRANSFERISH = /havale|eft|fast|virman|transfer|(ode|öde)me|hesab|kart/i;
+
+/** Ters yönlü aynı tutarlı hareket (başka hesap, en fazla 2 gün): biri çıkış biri giriş ise kendi paran yer değiştirmiştir.
+ *  others: aynı yüklemedeki diğer satırlar [{type, amount, date, note, account}] */
+export function findTransferPair(row, account, others = []) {
+  if (row.type === TRANSFER) return null;
+  const opp = row.type === "expense" ? "income" : "expense";
+  const ok = (o, oAcc, oNote) => o.type === opp && Math.abs(o.amount - row.amount) < 0.01 && dayDiff(o.date, row.date) <= 2
+    && (!account || !oAcc || oAcc !== account) && (TRANSFERISH.test(row.note) || TRANSFERISH.test(oNote) || isTransferText(oNote));
+  const tx = ctx.state.allTx.find((t) => !t.planned && t.source === "import" && ok(t, t.account, t.bankNote || t.note));
+  if (tx) return { tx };
+  const r = others.find((o) => o !== row && o.account !== account && ok(o, o.account, o.note));
+  return r ? { row: r } : null;
+}
+
+/** Düzenli ödeme/gelirin (maaş, kira…) bu aya ait, henüz gerçekleşmemiş tekrarı ya da elle girilmiş planlı kayıt */
+export function findPlannedFor(row, used = new Set()) {
+  if (row.type === TRANSFER) return null;
+  const close = (a) => Math.abs(a - row.amount) <= Math.max(1, row.amount * 0.02); // küçük farklar (kur, kesinti) tolere edilir
+  for (const r of ctx.state.recurring || []) {
+    if (r.type !== row.type || !close(r.amount) || (r.currency || "TRY") !== "TRY") continue;
+    for (const occ of [row.date.slice(0, 7), shiftMonth(row.date.slice(0, 7), -1), shiftMonth(row.date.slice(0, 7), 1)]) {
+      if (occ < r.startMonth || (r.endMonth && occ > r.endMonth) || (r.skips || []).includes(occ)) continue;
+      const due = `${occ}-${String(Math.min(r.day, daysInMonth(occ))).padStart(2, "0")}`;
+      const key = `${r.id}|${occ}`;
+      if (dayDiff(due, row.date) > 5 || used.has(key)) continue;
+      if (ctx.state.allTx.some((t) => t.recurringId === r.id && t.occurrence === occ)) continue;
+      return { recurring: r, occurrence: occ, key };
+    }
+  }
+  const t = ctx.state.allTx.find((t) => t.planned && t.type === row.type && close(t.amount) && dayDiff(t.date, row.date) <= 5 && !used.has(t.id));
+  return t ? { planned: t, key: t.id } : null;
+}
+
+function shiftMonth(m, n) { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
+function daysInMonth(m) { const [y, mo] = m.split("-").map(Number); return new Date(y, mo, 0).getDate(); }
