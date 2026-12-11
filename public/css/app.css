@@ -251,3 +251,16 @@ dialog input[type=file] { margin: .5rem 0; }
 .pick { flex: 1; position: relative; overflow: hidden; min-width: 96px; flex-direction: column; gap: .15rem; text-align: center; line-height: 1.2; padding: .6rem .4rem; }
 .pick input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; margin: 0; }
 .pick-hint { margin-top: 0; }
+
+/* Kasa (şifreleme) ekranı */
+.vault-card { text-align: left; }
+.vault-card h1 { font-size: 1.3rem; text-align: center; }
+.vault-card > p, .vault-card .muted { text-align: left; }
+.vault-card form .btn-primary, .vault-card > div > .btn-primary { width: 100%; }
+.vault-lock { font-size: 2.4rem; text-align: center; margin-bottom: .25rem; }
+.recovery-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.05rem; font-weight: 700;
+  letter-spacing: .04em; text-align: center; line-height: 1.8; word-spacing: .35rem;
+  background: var(--bg); border: 1px dashed var(--border); border-radius: 10px; padding: .75rem; margin: .75rem 0; user-select: all;
+}
+.stack { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .5rem; }

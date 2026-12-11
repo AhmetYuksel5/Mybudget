@@ -1,136 +1,49 @@
 rules_version = '2';
 
-// Her kullanıcının verisi yalnızca users/{uid}/... altında durur.
-// Bir kullanıcı SADECE kendi uid'sine ait belgeleri okuyup yazabilir.
-// Başka kullanıcının verisine erişim kuralsal olarak imkansızdır.
+// UÇTAN UCA ŞİFRELİ VERİ
+// - Her kullanıcının verisi yalnızca users/{uid}/... altında durur ve SADECE o kullanıcı okuyup yazabilir.
+// - İçerikler cihazda şifrelenir (public/js/vault.js). Sunucuda yalnızca { enc, v } bulunur:
+//   tutar, tarih, açıklama, mağaza, kategori adı gibi hiçbir bilgi düz metin olarak saklanmaz.
+// - Bu yüzden içerik doğrulaması sunucuda yapılamaz; kurallar yalnızca sahipliği ve şifreli biçimi denetler.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function signedIn() {
-      return request.auth != null;
-    }
-
     function isOwner(uid) {
-      return signedIn() && request.auth.uid == uid;
+      return request.auth != null && request.auth.uid == uid;
     }
 
-    function str(v, maxLen) {
-      return v is string && v.size() <= maxLen;
+    // Şifreli belge: yalnızca "enc" (şifreli metin) ve "v" (biçim sürümü)
+    function sealed(d) {
+      return d.keys().hasOnly(['enc', 'v'])
+        && d.enc is string && d.enc.size() > 20 && d.enc.size() < 900000
+        && d.v is int;
     }
 
-    // Kullanıcı profili / ayarları
+    // Kasa bilgisi: kilitli anahtarlar, tuz ve tur sayısı (şifre/anahtar değil)
+    function validVault(m) {
+      return m is map
+        && m.keys().hasAll(['v', 'salt', 'iter', 'pw', 'rsalt', 'riter', 'rc'])
+        && m.pw is string && m.rc is string && m.salt is string && m.rsalt is string
+        && m.iter is int && m.iter >= 100000
+        && m.riter is int && m.riter >= 100000;
+    }
+
+    // Profil: kasa bilgisi + şifreli ayarlar
     match /users/{uid} {
       allow read, delete: if isOwner(uid);
       allow create, update: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['displayName', 'email', 'currency', 'members', 'rates', 'balanceCurrency',
-                                                'openingBalance', 'openingDate', 'periodStartDay', 'createdAt', 'updatedAt'])
-        && (!('periodStartDay' in request.resource.data)
-            || (request.resource.data.periodStartDay is int
-                && request.resource.data.periodStartDay >= 1 && request.resource.data.periodStartDay <= 28))
-        && (!('rates' in request.resource.data) || request.resource.data.rates is map)
-        && (!('openingBalance' in request.resource.data) || request.resource.data.openingBalance is number)
-        && (!('openingDate' in request.resource.data) || isDate(request.resource.data.openingDate))
-        && (!('currency' in request.resource.data) || str(request.resource.data.currency, 5))
-        && (!('members' in request.resource.data)
-            || (request.resource.data.members is list && request.resource.data.members.size() <= 20));
+        && request.resource.data.keys().hasOnly(['vault', 'enc', 'v'])
+        && validVault(request.resource.data.vault)
+        && (!('enc' in request.resource.data) || sealed({ 'enc': request.resource.data.enc, 'v': request.resource.data.v }));
 
-      // Gelir / gider kayıtları
-      match /transactions/{txId} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validTx(request.resource.data);
+      // İşlemler, düzenli ödemeler, kategoriler ve öğrenilmiş kurallar: hepsi şifreli
+      match /{col}/{docId} {
+        allow read, delete: if isOwner(uid)
+          && col in ['transactions', 'recurring', 'categories', 'merchantRules', 'productRules'];
+        allow create, update: if isOwner(uid)
+          && col in ['transactions', 'recurring', 'categories', 'merchantRules', 'productRules']
+          && sealed(request.resource.data);
       }
-
-      // Düzenli (her ay tekrarlanan) gelir / giderler
-      match /recurring/{rId} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validRecurring(request.resource.data);
-      }
-
-      // Öğrenilmiş işyeri → kategori eşleşmeleri (kaydedilen her işlemden öğrenilir)
-      match /merchantRules/{key} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validRule(request.resource.data);
-      }
-
-      // Öğrenilmiş fiş ürünü → kategori eşleşmeleri
-      match /productRules/{key} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validRule(request.resource.data);
-      }
-
-      // Kategoriler (aylık bütçe limiti dahil)
-      match /categories/{catId} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validCategory(request.resource.data);
-      }
-    }
-
-    function isDate(v) {
-      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
-    }
-
-    function isMonth(v) {
-      return v is string && v.matches('^[0-9]{4}-[0-9]{2}$');
-    }
-
-    function validRule(d) {
-      return d.keys().hasOnly(['categoryId', 'name', 'count', 'updatedAt'])
-        && str(d.categoryId, 64)
-        && (!('name' in d) || str(d.name, 100))
-        && (!('count' in d) || (d.count is int && d.count >= 0));
-    }
-
-    function validTx(d) {
-      return d.keys().hasOnly(['type', 'amount', 'currency', 'categoryId', 'note', 'date', 'member', 'planned',
-                               'recurringId', 'occurrence', 'source', 'items', 'store', 'splits', 'match',
-                               'bankNote', 'bankDate', 'createdAt', 'updatedAt'])
-        && d.keys().hasAll(['type', 'amount', 'categoryId', 'date'])
-        && d.type in ['income', 'expense']
-        && d.amount is number && d.amount > 0 && d.amount < 1000000000
-        && str(d.categoryId, 64)
-        && isDate(d.date)
-        && (!('currency' in d) || str(d.currency, 5))
-        && (!('note' in d) || str(d.note, 200))
-        && (!('member' in d) || str(d.member, 40))
-        && (!('planned' in d) || d.planned is bool)
-        && (!('recurringId' in d) || str(d.recurringId, 64))
-        && (!('occurrence' in d) || isMonth(d.occurrence))
-        && (!('source' in d) || d.source in ['manual', 'import', 'receipt'])
-        && (!('store' in d) || str(d.store, 100))
-        && (!('items' in d) || (d.items is list && d.items.size() <= 200))
-        // Fiş kategorilere bölündüyse alt tutarlar: [{categoryId, amount}]
-        && (!('splits' in d) || (d.splits is list && d.splits.size() <= 20))
-        // Teyit durumu: yalnızca banka, yalnızca fiş, ya da ikisi eşleşmiş
-        && (!('match' in d) || d.match in ['bank', 'receipt', 'both'])
-        && (!('bankNote' in d) || str(d.bankNote, 200))
-        && (!('bankDate' in d) || isDate(d.bankDate));
-    }
-
-    function validRecurring(d) {
-      return d.keys().hasOnly(['name', 'type', 'amount', 'currency', 'categoryId', 'day', 'startMonth', 'endMonth',
-                               'member', 'skips', 'createdAt', 'updatedAt'])
-        && d.keys().hasAll(['name', 'type', 'amount', 'categoryId', 'day', 'startMonth'])
-        && str(d.name, 100)
-        && d.type in ['income', 'expense']
-        && d.amount is number && d.amount > 0 && d.amount < 1000000000
-        && str(d.categoryId, 64)
-        && d.day is int && d.day >= 1 && d.day <= 31
-        && isMonth(d.startMonth)
-        && (!('endMonth' in d) || d.endMonth == null || isMonth(d.endMonth))
-        && (!('currency' in d) || str(d.currency, 5))
-        && (!('member' in d) || str(d.member, 40))
-        && (!('skips' in d) || (d.skips is list && d.skips.size() <= 240));
-    }
-
-    function validCategory(d) {
-      return d.keys().hasOnly(['name', 'type', 'color', 'icon', 'budget', 'order', 'createdAt'])
-        && d.keys().hasAll(['name', 'type'])
-        && str(d.name, 40) && d.name.size() > 0
-        && d.type in ['income', 'expense']
-        && (!('color' in d) || str(d.color, 9))
-        && (!('icon' in d) || str(d.icon, 8))
-        && (!('budget' in d) || (d.budget is number && d.budget >= 0))
-        && (!('order' in d) || d.order is number);
     }
 
     // Bunun dışındaki her şey kapalı.

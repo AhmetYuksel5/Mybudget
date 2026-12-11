@@ -185,13 +185,20 @@ fb.watchAuth(async (user) => {
   $("#splash").hidden = true;
 
   if (!user) {
+    vaultDone?.(false);
+    $("#vault-screen").hidden = true;
     $("#auth-screen").hidden = false;
     $("#app-screen").hidden = true;
     return;
   }
   $("#auth-screen").hidden = true;
-  $("#app-screen").hidden = false;
+  $("#app-screen").hidden = true;
   $("#account-info").textContent = `${user.displayName || ""} ${user.email ? `(${user.email})` : ""}`.trim();
+
+  // Önce kasa: anahtar açılmadan hiçbir kayıt okunmaz/yazılmaz
+  const opened = await openVault(user);
+  if (!opened || state.user !== user) return;
+  $("#app-screen").hidden = false;
 
   try {
     await fb.ensureUserSetup(user);
@@ -246,6 +253,177 @@ $("#delete-account-btn").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+// ---------- Kasa (uçtan uca şifreleme) ----------
+let vaultDone = null; // açık bekleyen kasa ekranını sonlandırır
+let pendingVault = null; // kurulumda: { meta, code }
+const showVaultStep = (step) => $$("[data-vault-step]").forEach((x) => (x.hidden = x.dataset.vaultStep !== step));
+const vaultBusy = (on) => { $("#vault-busy").hidden = !on; $$("#vault-screen button").forEach((b) => (b.disabled = on)); };
+const vaultMsg = (e) => ({ "vault/wrong-password": "Kasa şifresi yanlış.", "vault/wrong-code": "Kurtarma kodu yanlış." })[e?.code]
+  || e?.message || "Bir hata oluştu.";
+
+async function openVault(user) {
+  const uid = user.uid;
+  let raw;
+  try {
+    raw = await fb.getProfileRaw(uid);
+  } catch (e) {
+    console.error(e);
+    toast("Bağlantı kurulamadı: " + (e.code || e.message));
+    return false;
+  }
+  const meta = raw?.vault || null;
+  // Bu cihazda hatırlanan anahtar varsa ve gerçekten bu kasaya aitse doğrudan aç
+  if (meta && (await fb.vault.restore(uid))) {
+    try {
+      if (raw.enc) await fb.vault.open({ enc: raw.enc });
+      await finishUnlock(uid, meta);
+      return true;
+    } catch {
+      await fb.vault.lock(uid);
+    }
+  }
+  $("#vault-screen").hidden = false;
+  showVaultStep(meta ? "unlock" : "setup");
+  const ok = await new Promise((res) => (vaultDone = res));
+  vaultDone = null;
+  $("#vault-screen").hidden = true;
+  $$("#vault-screen form").forEach((f) => f.reset());
+  return ok;
+}
+
+/** Eski (şifresiz) kayıtlar kaldıysa şifrele */
+async function finishUnlock(uid, meta) {
+  if (meta && meta.migrated === false) {
+    $("#vault-progress").textContent = "Mevcut kayıtların şifreleniyor…";
+    await fb.migrateLegacy(uid, (n) => ($("#vault-progress").textContent = `${n} kayıt şifrelendi…`));
+  }
+}
+
+$("#vault-setup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const err = $("#vault-setup-error");
+  err.textContent = "";
+  if (f.pw.value.length < 8) return (err.textContent = "Kasa şifresi en az 8 karakter olmalı.");
+  if (f.pw.value !== f.pw2.value) return (err.textContent = "Şifreler aynı değil.");
+  vaultBusy(true);
+  try {
+    pendingVault = await fb.vault.createVault(f.pw.value);
+    $("#vault-code").textContent = pendingVault.code;
+    $("#vault-code-ok").checked = false;
+    showVaultStep("code");
+  } catch (ex) {
+    err.textContent = vaultMsg(ex);
+  } finally {
+    vaultBusy(false);
+    $("#vault-code-done").disabled = true;
+  }
+});
+$("#vault-code-ok").addEventListener("change", (e) => ($("#vault-code-done").disabled = !e.target.checked));
+$("#vault-code-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(pendingVault.code); toast("Kopyalandı"); } catch { toast("Kopyalanamadı, elle yaz."); }
+});
+$("#vault-code-save").addEventListener("click", () => {
+  const text = `My Budget kurtarma kodu\n\n${pendingVault.code}\n\nHesap: ${state.user?.email || ""}\nTarih: ${new Date().toLocaleString("tr-TR")}\n\nKasa şifreni unutursan verilerini yalnızca bu kodla açabilirsin. Kimseyle paylaşma.\n`;
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: "my-budget-kurtarma-kodu.txt" });
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+$("#vault-code-done").addEventListener("click", async () => {
+  const uid = state.user.uid;
+  vaultBusy(true);
+  try {
+    // Kasa önce kaydedilir, eski kayıtlar sonra şifrelenir (anahtar kaybolmadan veri kilitlenmez)
+    await fb.initVault(uid, pendingVault.meta, (n) => ($("#vault-progress").textContent = `${n} kayıt şifrelendi…`));
+    await fb.vault.remember(uid);
+    pendingVault = null;
+    vaultDone?.(true);
+  } catch (ex) {
+    console.error(ex);
+    $("#vault-progress").textContent = "Kurulum tamamlanamadı: " + (ex.code || ex.message);
+  } finally {
+    vaultBusy(false);
+  }
+});
+
+$("#vault-unlock-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const uid = state.user.uid;
+  $("#vault-unlock-error").textContent = "";
+  vaultBusy(true);
+  try {
+    const raw = await fb.getProfileRaw(uid);
+    await fb.vault.unlock(raw.vault, f.pw.value);
+    if (f.remember.checked) await fb.vault.remember(uid);
+    await finishUnlock(uid, raw.vault);
+    vaultDone?.(true);
+  } catch (ex) {
+    $("#vault-unlock-error").textContent = vaultMsg(ex);
+  } finally {
+    vaultBusy(false);
+  }
+});
+
+$("#vault-recover-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const uid = state.user.uid;
+  const err = $("#vault-recover-error");
+  err.textContent = "";
+  if (f.pw.value.length < 8) return (err.textContent = "Yeni kasa şifresi en az 8 karakter olmalı.");
+  vaultBusy(true);
+  try {
+    const raw = await fb.getProfileRaw(uid);
+    const next = await fb.vault.recover(raw.vault, f.code.value, f.pw.value);
+    await fb.saveVaultMeta(uid, next);
+    await fb.vault.remember(uid);
+    await finishUnlock(uid, next);
+    toast("Kasa açıldı, yeni şifren kaydedildi");
+    vaultDone?.(true);
+  } catch (ex) {
+    err.textContent = vaultMsg(ex);
+  } finally {
+    vaultBusy(false);
+  }
+});
+$$("[data-vault-go]").forEach((b) => b.addEventListener("click", () => showVaultStep(b.dataset.vaultGo)));
+$$("[data-vault-logout]").forEach((b) => b.addEventListener("click", () => fb.logout()));
+
+$("#vault-change-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const err = $("#vault-change-error");
+  err.textContent = "";
+  if (f.pw.value.length < 8) return (err.textContent = "Yeni kasa şifresi en az 8 karakter olmalı.");
+  try {
+    const raw = await fb.getProfileRaw(state.user.uid);
+    const next = await fb.vault.changePassword(raw.vault, f.old.value, f.pw.value);
+    await fb.saveVaultMeta(state.user.uid, next);
+    f.reset();
+    toast("Kasa şifresi değiştirildi");
+  } catch (ex) {
+    err.textContent = vaultMsg(ex);
+  }
+});
+$("#vault-lock-btn").addEventListener("click", async () => {
+  await fb.vault.lock(state.user.uid);
+  location.reload();
+});
+
+// ---------- Yapay zeka izni ----------
+// Yapay zekaya giden her istekten önce sorulur; izin Ayarlar'dan geri alınabilir.
+fb.setAiGate(async (what) => {
+  if (state.profile.aiConsent) return true;
+  const which = what === "file" ? "Seçtiğin dosya" : "İlgili bilgiler (işyeri adları / harcama özeti)";
+  const ok = confirm(`${which} okunmak için Google'ın yapay zeka servisine (Gemini) ŞİFRESİZ gönderilecek ve orada işlenecek.\n\nDiğer kayıtların şifreli kalır. Bu izni Ayarlar'dan istediğin zaman geri alabilirsin.\n\nİzin veriyor musun?`);
+  if (ok) await fb.saveProfile(state.user.uid, { aiConsent: true });
+  return ok;
+});
+$("#ai-consent").addEventListener("change", (e) =>
+  fb.saveProfile(state.user.uid, { aiConsent: e.target.checked })
+    .then(() => toast(e.target.checked ? "Yapay zeka özellikleri açık" : "Yapay zeka özellikleri kapalı")));
 
 // ---------- Gezinme ----------
 $$("[data-nav]").forEach((b) => b.addEventListener("click", () => {
@@ -472,6 +650,7 @@ $("#member-list").addEventListener("click", async (e) => {
 // ---------- Ayarlar: para birimi, kur, açılış bakiyesi ----------
 function fillSettings() {
   const p = state.profile;
+  $("#ai-consent").checked = !!p.aiConsent;
   $("#period-start").value = String(startDay());
   $("#period-example").textContent = startDay() === 1 ? "Şu an: takvim ayı (1'inden ayın son gününe)." : `Bu dönem: ${periodLabel(periodOf(todayStr()))}`;
   $("#currency").value = p.currency || "TRY";

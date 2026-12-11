@@ -7,11 +7,12 @@ import {
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
 import {
   initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDocs, query, where,
-  orderBy, onSnapshot, serverTimestamp, writeBatch, increment, deleteField,
+  collection, doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, onSnapshot, writeBatch,
 } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 import { firebaseConfig, AI_MODEL, RECAPTCHA_SITE_KEY } from "./firebase-config.js";
 import { merchantKey, productKey } from "./text.js";
+import * as vault from "./vault.js";
+export { vault };
 export { merchantKey, merchantWords, merchantName, productKey } from "./text.js";
 
 // Yerel geliştirme: localhost'ta ve ayar yoksa Firebase emülatörlerine bağlan (npm run serve).
@@ -92,7 +93,11 @@ export async function registerWithEmail(name, email, pass) {
 }
 
 export const resetPassword = (email) => sendPasswordResetEmail(auth, email);
-export const logout = () => signOut(auth);
+/** Çıkışta bu cihazdaki kasa anahtarı da silinir */
+export async function logout() {
+  await vault.lock(auth.currentUser?.uid);
+  return signOut(auth);
+}
 
 /** Hesabı ve kullanıcıya ait tüm verileri kalıcı olarak siler. */
 export async function deleteAccount(askPassword) {
@@ -118,18 +123,127 @@ export async function deleteAccount(askPassword) {
     }
   }
   await deleteDoc(userDoc(uid));
+  await vault.lock(uid);
   await deleteUser(user);
 }
 
-// ---------- Veri (yalnızca users/{uid}/...) ----------
+// ---------- Veri (yalnızca users/{uid}/...) — UÇTAN UCA ŞİFRELİ ----------
+// Firestore'a yalnızca { enc, v } yazılır; içerik cihazda vault.js ile şifrelenir/çözülür.
 const userDoc = (uid) => doc(db, "users", uid);
 const txCol = (uid) => collection(db, "users", uid, "transactions");
 const catCol = (uid) => collection(db, "users", uid, "categories");
 const recCol = (uid) => collection(db, "users", uid, "recurring");
 const ruleCol = (uid) => collection(db, "users", uid, "merchantRules");
 const prodRuleCol = (uid) => collection(db, "users", uid, "productRules");
+
+const REMOVE = Symbol("remove");
 /** Bir alanı belgeden silmek için (ör. kategori elle değişince bölünmüş tutarlar) */
-export const removeField = () => deleteField();
+export const removeField = () => REMOVE;
+
+const plain = new Map(); // belge yolu -> çözülmüş son içerik (kısmi güncellemeler için)
+async function decode(snap) {
+  const obj = await vault.open(snap.data());
+  plain.set(snap.ref.path, obj);
+  return obj;
+}
+function merge(base, patch) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === REMOVE) delete out[k];
+    else out[k] = v;
+  }
+  return out;
+}
+async function current(ref) {
+  if (plain.has(ref.path)) return plain.get(ref.path);
+  const snap = await getDoc(ref);
+  return snap.exists() ? decode(snap) : {};
+}
+async function put(ref, obj) {
+  const sealed = await vault.seal(obj);
+  plain.set(ref.path, obj);
+  return setDoc(ref, sealed);
+}
+const patchDoc = async (ref, data) => put(ref, merge(await current(ref), data));
+/** [ref, içerik] çiftlerini 400'lük parçalar halinde şifreli yazar; del: silinecek ref'ler */
+async function batchPut(entries, del = []) {
+  const ops = [...entries.map((e) => ["set", ...e]), ...del.map((r) => ["del", r])];
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const [op, ref, obj] of ops.slice(i, i + 400)) {
+      if (op === "del") batch.delete(ref);
+      else { batch.set(ref, await vault.seal(obj)); plain.set(ref.path, obj); }
+    }
+    await batch.commit();
+  }
+}
+/** Bir koleksiyonu canlı izler, belgeleri çözerek verir */
+function watchCol(col, cb, sortFn) {
+  let seq = 0;
+  return onSnapshot(col, async (s) => {
+    const my = ++seq;
+    try {
+      const list = await Promise.all(s.docs.map(async (d) => ({ ...(await decode(d)), id: d.id })));
+      if (my === seq) cb(sortFn ? list.sort(sortFn) : list);
+    } catch (e) {
+      console.error("Kayıtlar çözülemedi", e);
+    }
+  }, (err) => console.error(err));
+}
+// Firestore zaman damgalarını şifreli içerikte sayıya çevir
+const ms = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v);
+function cleanLegacy(d) {
+  const out = { ...d };
+  for (const k of ["createdAt", "updatedAt"]) if (k in out) out[k] = ms(out[k]);
+  return out;
+}
+
+// ---------- Kasa (şifreleme anahtarı) ----------
+/** Profil belgesindeki kasa bilgisi (şifresiz; içinde yalnızca kilitli anahtarlar var) */
+export async function getVaultMeta(uid) {
+  const s = await getDoc(userDoc(uid));
+  return s.exists() ? s.data().vault || null : null;
+}
+export const saveVaultMeta = (uid, meta) => updateDoc(userDoc(uid), { vault: meta });
+/** Profil belgesinin ham hali (kasa bilgisi + şifreli ayarlar) */
+export async function getProfileRaw(uid) {
+  const s = await getDoc(userDoc(uid));
+  return s.exists() ? s.data() : null;
+}
+
+/** İlk kurulum: kasayı kaydeder, sonra eski şifresiz verileri şifreler */
+export async function initVault(uid, meta, onProgress) {
+  const snap = await getDoc(userDoc(uid));
+  const old = snap.exists() ? snap.data() : {};
+  // Ad/e-posta zaten giriş sisteminde; ayarlar şifrelenir
+  const { vault: _v, enc: _e, v: _n, displayName: _d, email: _m, createdAt: _c, updatedAt: _u, ...settings } = old;
+  // Kasa bilgisi ve şifreli ayarlar TEK yazmada: anahtar kaybolmadan hiçbir veri şifrelenmez
+  await setDoc(userDoc(uid), { vault: { ...meta, migrated: false }, ...(await vault.seal(settings)) });
+  plain.set(userDoc(uid).path, settings);
+  await migrateLegacy(uid, onProgress);
+}
+
+/** Şifresiz (eski) belgeleri şifreli hale getirir. Yarıda kalırsa bir sonraki açılışta devam eder. */
+export async function migrateLegacy(uid, onProgress = () => {}) {
+  let done = 0;
+  for (const col of [txCol(uid), recCol(uid), catCol(uid)]) {
+    const s = await getDocs(col);
+    const legacy = s.docs.filter((d) => typeof d.data().enc !== "string");
+    await batchPut(legacy.map((d) => [d.ref, cleanLegacy(d.data())]));
+    done += legacy.length;
+    onProgress(done);
+  }
+  // Kural belgelerinin kimliği işyeri/ürün adıydı: adı gizli kimliğe taşı
+  for (const [col, kind] of [[ruleCol(uid), "m"], [prodRuleCol(uid), "p"]]) {
+    const s = await getDocs(col);
+    const legacy = s.docs.filter((d) => typeof d.data().enc !== "string");
+    const entries = await Promise.all(legacy.map(async (d) => [doc(col, await vault.blindId(`${kind}:${d.id}`)), { key: d.id, ...cleanLegacy(d.data()) }]));
+    await batchPut(entries, legacy.map((d) => d.ref));
+    done += legacy.length;
+    onProgress(done);
+  }
+  await updateDoc(userDoc(uid), { "vault.migrated": true });
+}
 
 const DEFAULT_CATEGORIES = [
   { name: "Market", type: "expense", icon: "🛒", color: "#22c55e" },
@@ -147,103 +261,108 @@ const DEFAULT_CATEGORIES = [
   { name: "Diğer Gelir", type: "income", icon: "➕", color: "#4b5563" },
 ];
 
+/** Kasa açıldıktan sonra çağrılır: ilk girişte varsayılan kategorileri (şifreli) oluşturur */
 export async function ensureUserSetup(user) {
   const cats = await getDocs(catCol(user.uid));
   if (!cats.empty) return;
-  const batch = writeBatch(db);
-  batch.set(userDoc(user.uid), {
-    displayName: user.displayName || "",
-    email: user.email || "",
-    currency: "TRY",
-    members: [],
-    createdAt: serverTimestamp(),
-  }, { merge: true });
-  DEFAULT_CATEGORIES.forEach((c, i) => {
-    batch.set(doc(catCol(user.uid)), { ...c, budget: 0, order: i, createdAt: serverTimestamp() });
-  });
-  await batch.commit();
+  await batchPut(DEFAULT_CATEGORIES.map((c, i) => [doc(catCol(user.uid)), { ...c, budget: 0, order: i, createdAt: Date.now() }]));
 }
 
-export const watchProfile = (uid, cb) => onSnapshot(userDoc(uid), (s) => cb(s.data() || {}));
-export const saveProfile = (uid, data) =>
-  setDoc(userDoc(uid), { ...data, updatedAt: serverTimestamp() }, { merge: true });
+// ---------- Profil / ayarlar (şifreli) ----------
+export const watchProfile = (uid, cb) => {
+  let seq = 0;
+  return onSnapshot(userDoc(uid), async (s) => {
+    const my = ++seq;
+    const d = s.data() || {};
+    try {
+      const obj = typeof d.enc === "string" ? await vault.open({ enc: d.enc }) : {};
+      plain.set(userDoc(uid).path, obj);
+      if (my === seq) cb(obj);
+    } catch (e) {
+      console.error("Ayarlar çözülemedi", e);
+    }
+  });
+};
+export async function saveProfile(uid, data) {
+  const ref = userDoc(uid);
+  const obj = merge(plain.get(ref.path) || {}, { ...data, updatedAt: Date.now() });
+  plain.set(ref.path, obj);
+  return setDoc(ref, await vault.seal(obj), { merge: true }); // merge: kasa bilgisi korunur
+}
 
-export const watchCategories = (uid, cb) =>
-  onSnapshot(query(catCol(uid), orderBy("order")), (s) =>
-    cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))));
-
-export const addCategory = (uid, data) => addDoc(catCol(uid), { ...data, createdAt: serverTimestamp() });
-export const updateCategory = (uid, id, data) => updateDoc(doc(catCol(uid), id), data);
+// ---------- Kategoriler ----------
+export const watchCategories = (uid, cb) => watchCol(catCol(uid), cb, (a, b) => (a.order ?? 0) - (b.order ?? 0));
+export async function addCategory(uid, data) {
+  const ref = doc(catCol(uid));
+  await put(ref, { ...data, createdAt: Date.now() });
+  return ref;
+}
+export const updateCategory = (uid, id, data) => patchDoc(doc(catCol(uid), id), data);
 export const deleteCategory = (uid, id) => deleteDoc(doc(catCol(uid), id));
 
-/** Belirli tarih aralığındaki kayıtları canlı izler. start/end: "YYYY-MM-DD" */
-export const watchTransactions = (uid, start, end, cb) =>
-  onSnapshot(
-    query(txCol(uid), where("date", ">=", start), where("date", "<=", end), orderBy("date", "desc")),
-    (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
-    (err) => console.error(err),
-  );
+// ---------- İşlemler ----------
+const byDate = (a, b) => (a.date || "").localeCompare(b.date || "");
+/** Tüm işlemleri canlı izler (döküm/bakiye hesabı için). Tarihe göre sıralama cihazda yapılır. */
+export const watchAllTransactions = (uid, cb) => watchCol(txCol(uid), cb, byDate);
 
-/** Tüm işlemleri canlı izler (döküm/bakiye hesabı için). */
-export const watchAllTransactions = (uid, cb) =>
-  onSnapshot(query(txCol(uid), orderBy("date", "asc")),
-    (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
-    (err) => console.error(err));
+export async function getAllTransactions(uid) {
+  const s = await getDocs(txCol(uid));
+  const list = await Promise.all(s.docs.map(async (d) => ({ ...(await decode(d)), id: d.id })));
+  return list.sort((a, b) => byDate(b, a));
+}
 
-export const getAllTransactions = async (uid) =>
-  (await getDocs(query(txCol(uid), orderBy("date", "desc")))).docs.map((d) => ({ id: d.id, ...d.data() }));
-
-export const addTransaction = (uid, data) => addDoc(txCol(uid), { ...data, createdAt: serverTimestamp() });
+export async function addTransaction(uid, data) {
+  const ref = doc(txCol(uid));
+  await put(ref, { ...data, createdAt: Date.now() });
+  return ref;
+}
 /** Birden çok işlemin kategorisini tek seferde değiştirir (benzer işyerleri) */
 export async function setCategoryMany(uid, ids, categoryId) {
-  for (let i = 0; i < ids.length; i += 400) {
-    const batch = writeBatch(db);
-    ids.slice(i, i + 400).forEach((id) => batch.update(doc(txCol(uid), id), { categoryId, updatedAt: serverTimestamp() }));
-    await batch.commit();
-  }
+  const entries = await Promise.all(ids.map(async (id) => {
+    const ref = doc(txCol(uid), id);
+    return [ref, merge(await current(ref), { categoryId, updatedAt: Date.now() })];
+  }));
+  await batchPut(entries);
 }
-export const updateTransaction = (uid, id, data) =>
-  updateDoc(doc(txCol(uid), id), { ...data, updatedAt: serverTimestamp() });
+export const updateTransaction = (uid, id, data) => patchDoc(doc(txCol(uid), id), { ...data, updatedAt: Date.now() });
 export const deleteTransaction = (uid, id) => deleteDoc(doc(txCol(uid), id));
 
-/** Toplu içe aktarma (ekstre). 400'lük parçalar halinde yazar. */
+/** Toplu içe aktarma (ekstre). 400'lük parçalar halinde şifreli yazar. */
 export async function importTransactions(uid, list) {
-  for (let i = 0; i < list.length; i += 400) {
-    const batch = writeBatch(db);
-    list.slice(i, i + 400).forEach((t) => batch.set(doc(txCol(uid)), { ...t, createdAt: serverTimestamp() }));
-    await batch.commit();
-  }
+  const now = Date.now();
+  await batchPut(list.map((t) => [doc(txCol(uid)), { ...t, createdAt: now }]));
 }
 
 // ---------- Düzenli ödemeler / gelirler ----------
-export const watchRecurring = (uid, cb) =>
-  onSnapshot(recCol(uid), (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))));
-export const addRecurring = (uid, data) => addDoc(recCol(uid), { ...data, createdAt: serverTimestamp() });
-export const updateRecurring = (uid, id, data) => updateDoc(doc(recCol(uid), id), { ...data, updatedAt: serverTimestamp() });
+export const watchRecurring = (uid, cb) => watchCol(recCol(uid), cb);
+export async function addRecurring(uid, data) {
+  const ref = doc(recCol(uid));
+  await put(ref, { ...data, createdAt: Date.now() });
+  return ref;
+}
+export const updateRecurring = (uid, id, data) => patchDoc(doc(recCol(uid), id), { ...data, updatedAt: Date.now() });
 export const deleteRecurring = (uid, id) => deleteDoc(doc(recCol(uid), id));
 
-// ---------- Öğrenilmiş işyeri → kategori kuralları ----------
-export const watchMerchantRules = (uid, cb) =>
-  onSnapshot(ruleCol(uid), (s) => cb(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))));
+// ---------- Öğrenilmiş işyeri / ürün → kategori kuralları ----------
+// Belge kimliği işyeri adından türetilen gizli bir değer; ad yalnızca şifreli içerikte (key) durur.
+const rulesMap = (list) => Object.fromEntries(list.map((r) => [r.key || r.id, r]));
+export const watchMerchantRules = (uid, cb) => watchCol(ruleCol(uid), (l) => cb(rulesMap(l)));
+export const watchProductRules = (uid, cb) => watchCol(prodRuleCol(uid), (l) => cb(rulesMap(l)));
 /** İşyeri → kategori kuralını öğrenir. Aynı kategori tekrar onaylandıkça sayaç artar, farklıysa kural değişir. */
-export function saveMerchantRule(uid, text, categoryId, current) {
+export function saveMerchantRule(uid, text, categoryId, cur) {
   const key = merchantKey(text);
   if (!key || !categoryId) return Promise.resolve();
-  return saveRule(ruleCol(uid), key, text, categoryId, current);
+  return saveRule(ruleCol(uid), "m", key, text, categoryId, cur);
 }
-function saveRule(col, key, text, categoryId, current) {
-  const same = current && current.categoryId === categoryId;
-  return setDoc(doc(col, key.replace(/\//g, " ")), {
-    categoryId, name: String(text).slice(0, 100),
-    count: same ? increment(1) : 1, updatedAt: serverTimestamp(),
-  }, { merge: true });
-}
-export const watchProductRules = (uid, cb) =>
-  onSnapshot(prodRuleCol(uid), (s) => cb(Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))));
-export function saveProductRule(uid, name, categoryId, current) {
+export function saveProductRule(uid, name, categoryId, cur) {
   const key = productKey(name);
   if (!key || !categoryId) return Promise.resolve();
-  return saveRule(prodRuleCol(uid), key, name, categoryId, current);
+  return saveRule(prodRuleCol(uid), "p", key, name, categoryId, cur);
+}
+async function saveRule(col, kind, key, text, categoryId, cur) {
+  const same = cur && cur.categoryId === categoryId;
+  const ref = doc(col, await vault.blindId(`${kind}:${key}`));
+  return put(ref, { key, categoryId, name: String(text).slice(0, 100), count: same ? (Number(cur.count) || 1) + 1 : 1, updatedAt: Date.now() });
 }
 
 /** Fiş kalemleri için ürün grupları (analizde kullanılır) */
@@ -264,7 +383,15 @@ async function aiModule() {
   return _ai;
 }
 
-async function askGemini(prompt, file, schemaFn) {
+// Uygulama, kullanıcıdan izin isteyen bir fonksiyon verir (setAiGate). İzin yoksa istek gönderilmez.
+let aiGate = async () => true;
+export const setAiGate = (fn) => { aiGate = fn; };
+async function checkAiGate(what) {
+  if (!(await aiGate(what))) throw Object.assign(new Error("Yapay zeka kullanımına izin verilmedi."), { code: "ai/declined" });
+}
+
+async function askGemini(prompt, file, schemaFn, what = "file") {
+  await checkAiGate(what);
   const { m, ai } = await aiModule();
   const model = m.getGenerativeModel(ai, {
     model: AI_MODEL,
@@ -319,7 +446,8 @@ Her hareket için category alanına şu kategorilerden en uygununu yaz: ${catego
   } }),
 );
 
-async function askGeminiText(prompt, schemaFn) {
+async function askGeminiText(prompt, schemaFn, what = "text") {
+  await checkAiGate(what);
   const { m, ai } = await aiModule();
   const model = m.getGenerativeModel(ai, {
     model: AI_MODEL,

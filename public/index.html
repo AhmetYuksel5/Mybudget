@@ -58,6 +58,76 @@
     </div>
   </section>
 
+  <!-- Kasa: uçtan uca şifreleme (kurulum / kilit açma / kurtarma) -->
+  <section id="vault-screen" class="auth" hidden>
+    <div class="auth-card vault-card">
+      <div class="vault-lock" aria-hidden="true">🔒</div>
+
+      <!-- 1) İlk kurulum -->
+      <div data-vault-step="setup" hidden>
+        <h1>Verilerini kilitle</h1>
+        <p class="muted">Kayıtların telefonunda şifrelenir ve öyle saklanır. Kasa şifren olmadan
+          <b>uygulama sahibi dahil kimse</b> harcamalarını göremez.</p>
+        <form id="vault-setup-form" novalidate>
+          <label class="field"><span>Kasa şifresi (en az 8 karakter)</span>
+            <input name="pw" type="password" autocomplete="new-password" minlength="8" required /></label>
+          <label class="field"><span>Kasa şifresi (tekrar)</span>
+            <input name="pw2" type="password" autocomplete="new-password" minlength="8" required /></label>
+          <p class="muted small">Bu şifre giriş şifrenden ayrıdır ve hiçbir yere gönderilmez. <b>Unutursan
+            yalnızca kurtarma koduyla açabilirsin</b>; biz de açamayız.</p>
+          <p class="error" id="vault-setup-error" role="alert"></p>
+          <button class="btn btn-primary" type="submit">Devam</button>
+        </form>
+      </div>
+
+      <!-- 2) Kurtarma kodunu göster -->
+      <div data-vault-step="code" hidden>
+        <h1>Kurtarma kodun</h1>
+        <p class="muted">Kasa şifreni unutursan verilerini <b>yalnızca bu kodla</b> geri açabilirsin.
+          Bir kâğıda yaz veya güvenli bir yere kaydet. Bu kod bir daha gösterilmeyecek.</p>
+        <div class="recovery-code" id="vault-code"></div>
+        <div class="pick-row">
+          <button class="btn" type="button" id="vault-code-copy">📋 Kopyala</button>
+          <button class="btn" type="button" id="vault-code-save">💾 Dosya olarak indir</button>
+        </div>
+        <label class="check"><input type="checkbox" id="vault-code-ok" /> Kodu güvenli bir yere kaydettim</label>
+        <p class="muted small" id="vault-progress"></p>
+        <button class="btn btn-primary" type="button" id="vault-code-done" disabled>Kurulumu bitir</button>
+      </div>
+
+      <!-- 3) Kilit açma -->
+      <div data-vault-step="unlock" hidden>
+        <h1>Kasa kilitli</h1>
+        <p class="muted">Verilerini görmek için kasa şifreni gir.</p>
+        <form id="vault-unlock-form" novalidate>
+          <label class="field"><span>Kasa şifresi</span>
+            <input name="pw" type="password" autocomplete="current-password" required /></label>
+          <label class="check"><input type="checkbox" name="remember" checked /> Bu cihazda hatırla</label>
+          <p class="error" id="vault-unlock-error" role="alert"></p>
+          <button class="btn btn-primary" type="submit">Kilidi aç</button>
+        </form>
+        <button class="link" type="button" data-vault-go="recover">Kasa şifremi unuttum</button>
+        <button class="link" type="button" data-vault-logout>Çıkış yap</button>
+      </div>
+
+      <!-- 4) Kurtarma -->
+      <div data-vault-step="recover" hidden>
+        <h1>Kurtarma kodu ile aç</h1>
+        <form id="vault-recover-form" novalidate>
+          <label class="field"><span>Kurtarma kodu</span>
+            <input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-…" required /></label>
+          <label class="field"><span>Yeni kasa şifresi (en az 8 karakter)</span>
+            <input name="pw" type="password" autocomplete="new-password" minlength="8" required /></label>
+          <p class="error" id="vault-recover-error" role="alert"></p>
+          <button class="btn btn-primary" type="submit">Aç ve şifreyi değiştir</button>
+        </form>
+        <button class="link" type="button" data-vault-go="unlock">Geri</button>
+      </div>
+
+      <p class="muted small" id="vault-busy" hidden>Anahtar hazırlanıyor…</p>
+    </div>
+  </section>
+
   <!-- Uygulama -->
   <section id="app-screen" class="app" hidden>
     <header class="topbar">
@@ -229,6 +299,23 @@
           <h3>Hesap</h3>
           <p id="account-info" class="muted"></p>
           <button class="btn" id="logout-btn" type="button">Çıkış yap</button>
+        </div>
+        <div class="card">
+          <h3>🔒 Gizlilik ve şifreleme</h3>
+          <p class="muted small">Kayıtların uçtan uca şifreli: telefonunda kilitlenir, sunucuda yalnızca okunamaz metin durur.
+            Kasa şifren ve kurtarma kodun olmadan uygulama sahibi dahil kimse içeriği göremez.</p>
+          <form id="vault-change-form" class="stack" novalidate>
+            <label class="field"><span>Mevcut kasa şifresi</span><input name="old" type="password" autocomplete="current-password" /></label>
+            <label class="field"><span>Yeni kasa şifresi</span><input name="pw" type="password" autocomplete="new-password" minlength="8" /></label>
+            <p class="error" id="vault-change-error" role="alert"></p>
+            <button class="btn btn-sm" type="submit">Kasa şifresini değiştir</button>
+          </form>
+          <button class="btn btn-sm" id="vault-lock-btn" type="button">Bu cihazda kilitle</button>
+          <h4>Yapay zeka</h4>
+          <p class="muted small">Fiş tarama, PDF/fotoğraf ekstre okuma, yapay zeka ile kategorileme ve tasarruf stratejisi
+            için ilgili bilgi Google'ın yapay zeka servisine (Gemini) <b>şifresiz</b> gönderilir ve orada işlenir.
+            Excel/CSV ekstre okuma telefonda yapılır, hiçbir yere gönderilmez.</p>
+          <label class="check"><input type="checkbox" id="ai-consent" /> Yapay zeka özelliklerini kullanmama izin veriyorum</label>
         </div>
         <div class="card">
           <h3>Aile üyeleri</h3>

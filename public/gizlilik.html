@@ -52,12 +52,25 @@
     </ul>
     <p>Veriler satılmaz, reklam ya da profilleme amacıyla kullanılmaz ve başka kullanıcılarla paylaşılmaz. Her kullanıcı yalnızca kendi kayıtlarını görebilir.</p>
 
+    <h2>Uçtan uca şifreleme</h2>
+    <p>Finansal kayıtların (işlemler, tutarlar, tarihler, açıklamalar, mağaza ve ürün bilgileri, kategoriler, düzenli ödemeler, aile üyesi etiketleri, ayarlar ve açılış bakiyesi) <b>senin cihazında şifrelenir</b> ve sunucuya yalnızca şifreli olarak gönderilir.</p>
+    <ul>
+      <li>Şifreleme anahtarı, yalnızca senin bildiğin <b>kasa şifresinden</b> cihazında üretilir. Kasa şifren hiçbir zaman sunucuya gönderilmez.</li>
+      <li>Bu nedenle <b>uygulamayı sunan şirket dahil hiç kimse</b>, kasa şifren veya kurtarma kodun olmadan kayıtlarının içeriğini okuyamaz. Bir makamdan talep gelse bile yalnızca şifreli veri verilebilir.</li>
+      <li>Sunucuda görülebilen bilgiler: hesap bilgilerin (ad, e-posta), kayıt sayısı ve kayıtların ne zaman eklendiği/değiştirildiği.</li>
+      <li>Kasa şifreni ve kurtarma kodunu birlikte kaybedersen verilerin <b>kalıcı olarak açılamaz</b>; biz de kurtaramayız.</li>
+      <li>"Bu cihazda hatırla" seçeneği açıkken anahtar, dışa aktarılamayan biçimde yalnızca o cihazın tarayıcısında saklanır. Çıkış yaptığında silinir.</li>
+    </ul>
+
+    <h2>Yapay zeka özellikleri (isteğe bağlı)</h2>
+    <p>Fiş tarama, PDF/fotoğraf ekstre okuma, yapay zeka ile kategorileme ve tasarruf stratejisi özellikleri <b>yalnızca senin iznin varsa</b> çalışır. İzin verdiğinde, ilgili dosya veya bilgi (ör. işyeri adları ya da dönemlik harcama özeti) okunmak üzere Google'ın yapay zeka servisine <b>şifresiz</b> gönderilir ve orada işlenir. Diğer kayıtların şifreli kalır. İzni Ayarlar &gt; Gizlilik ve şifreleme bölümünden istediğin zaman geri alabilirsin. Excel/CSV ekstreler yalnızca cihazında okunur.</p>
+
     <h2>Hizmet sağlayıcılar</h2>
     <p>Uygulama Google'ın Firebase altyapısı üzerinde çalışır. Veriler Google Cloud sunucularında (Avrupa bölgesi) saklanır ve aktarım sırasında şifrelenir (HTTPS/TLS).</p>
     <ul>
       <li><b>Firebase Authentication:</b> Giriş ve hesap yönetimi.</li>
       <li><b>Cloud Firestore:</b> Kayıtların saklanması.</li>
-      <li><b>Firebase AI Logic (Google Gemini):</b> Fiş ve ekstre dosyalarının okunması.</li>
+      <li><b>Firebase AI Logic (Google Gemini):</b> İzin verdiğinde fiş ve ekstre dosyalarının okunması, kategorileme ve tasarruf önerileri.</li>
       <li><b>Firebase App Check / reCAPTCHA:</b> Kötüye kullanımın önlenmesi.</li>
     </ul>
 
