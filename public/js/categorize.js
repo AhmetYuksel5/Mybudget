@@ -51,6 +51,54 @@ export const isLoanPayText = (text) => { const t = fold(text); return isLoanText
 export const loanCat = () => catIdByName("Kredi", "expense");
 
 const catsOf = (type) => ctx.state.categories.filter((c) => c.type === type);
+
+// ---------- Alt kategoriler ----------
+// Büyük kategoriler alt kategorilere ayrılır (Yeme-İçme › Kafe). Toplamlar üst kategoride birleşir.
+const F = (t) => String(t || "").replace(/İ/g, "i").replace(/I/g, "i").replace(/ı/g, "i").toLowerCase()
+  .replace(/[çğöşü]/g, (c) => ({ ç: "c", ğ: "g", ö: "o", ş: "s", ü: "u" })[c]);
+export const DEFAULT_SUBS = {
+  "Yeme-İçme": [["Restoran", "🍽️", /restoran|restaurant|lokanta|kebap|kebab|doner|pide|balik|meyhane|kofte|manti|ocakbasi|cigkofte|lahmacun|steak|sushi/],
+    ["Kafe / Kahve", "☕", /cafe|kafe|kahve|coffee|starbucks|espresso|caribou|gloria jean|nero|cay bahcesi/],
+    ["Fast food", "🍔", /burger|mcdonald|\bkfc\b|popeyes|pizza|domino|little caesar|subway|arby|tavuk dunyasi|wrap/],
+    ["Paket servis", "🛵", /yemeksepeti|getir ?yemek|trendyol ?yemek|migros ?yemek/],
+    ["Fırın / Pastane", "🥐", /simit|firin|pastane|patisserie|unlu mamul|borek|baklava/]],
+  "Ulaşım": [["Akaryakıt", "⛽", /shell|opet|\bbp\b|petrol|\btotal|aytemiz|lukoil|akaryakit|\bpo\b|kadoil|sunpet/],
+    ["Toplu taşıma", "🚇", /istanbulkart|metro ist|ankarakart|izban|kentkart|belbim|vapur|\bido\b|marmaray/],
+    ["Taksi / Uygulama", "🚕", /taksi|\buber\b|bitaksi|\bmarti\b|binbin/],
+    ["Otopark / Yol", "🅿️", /otopark|ispark|\bhgs\b|\bogs\b|kopru|otoyol/],
+    ["Uçak / Otobüs", "✈️", /\bthy\b|turk hava|pegasus|ajet|sunexpress|obilet|otobus|kamil koc|pamukkale tur/]],
+  "Faturalar": [["Elektrik", "⚡", /elektrik|enerjisa|ck enerji|ck bogazici|bedas|ayedas|uedas/],
+    ["Doğalgaz", "🔥", /dogalgaz|igdas|baskentgaz|izmirgaz|aksa/],
+    ["Su", "💧", /iski|aski|izsu|su idaresi|buski/],
+    ["Telefon / İnternet", "📶", /turkcell|vodafone|turk ?telekom|superonline|turknet|millenicom/],
+    ["Dijital abonelik", "📺", /netflix|spotify|youtube|digiturk|bein|apple\.com|google|disney|exxen|blutv|icloud|prime/]],
+  "Sağlık": [["Eczane", "💊", /eczane|\becz\b|pharma/], ["Doktor / Hastane", "🏥", /hastane|klinik|tip merkezi|medical|doktor|laboratuvar/],
+    ["Diş", "🦷", /dis hek|dental/], ["Optik", "👓", /optik/]],
+  "Market": [["Süpermarket", "🛒", /migros|a101|a-101|\bbim\b|\bsok\b|carrefour|\bfile\b|hakmar|macro|onur market|metro|kim market/],
+    ["Manav / Kasap", "🥩", /manav|kasap|sarkuteri|bakkal/], ["Online market", "📦", /getir|istegelsin|trendyol ?go/]],
+  "Kira / Aidat": [["Kira", "🏠", /kira/], ["Aidat", "🏢", /aidat|site yonetim|apartman yonetim/]],
+  "Eğlence": [["Sinema / Etkinlik", "🎬", /sinema|cinema|tiyatro|biletix|passo|konser/], ["Oyun", "🎮", /steam|playstation|xbox|nintendo|oyun/]],
+};
+const SUB_RE = new Map(Object.values(DEFAULT_SUBS).flat().map(([n, , re]) => [n, re]));
+const byId = (id) => ctx.state.categories.find((c) => c.id === id);
+/** Üst kategori (yoksa kendisi); üstü silinmiş alt kategori kendi başına ana kategori sayılır */
+export const rootId = (id) => { const c = byId(id); return c?.parentId && byId(c.parentId) ? c.parentId : id; };
+export const childrenOf = (id) => ctx.state.categories.filter((c) => c.parentId === id);
+const isMain = (c) => !c.parentId || !byId(c.parentId);
+/** Seçim listeleri için sıra: her ana kategorinin hemen altında alt kategorileri */
+export function orderedCats(type) {
+  const cats = catsOf(type);
+  return cats.filter(isMain).flatMap((m) => [m, ...cats.filter((c) => c.parentId === m.id)]);
+}
+export const catLabel = (c) => (c.parentId && byId(c.parentId) ? "\u00a0\u00a0\u00a0↳ " : "") + (c.icon ? c.icon + " " : "") + c.name;
+/** Ana kategori seçildiyse işyeri adına göre uygun alt kategori ("Ulaşım" + SHELL -> "Akaryakıt") */
+export function refine(id, text) {
+  if (!id) return id;
+  const kids = childrenOf(id);
+  if (!kids.length) return id;
+  const t = F(text);
+  return kids.find((k) => SUB_RE.get(k.name)?.test(t))?.id || id;
+}
 const validCat = (id, type) => !!id && ctx.state.categories.some((c) => c.id === id && c.type === type);
 const lower = (s) => String(s || "").toLocaleLowerCase("tr");
 
@@ -88,9 +136,9 @@ function keywordCategory(text, type) {
 /** İşyeri adından kategori: {id, src} — src: "öğrenildi" | "sözlük" | null */
 export function merchantCategory(text, type) {
   const r = ruleCategory(text, type);
-  if (r) return { id: r, src: "öğrenildi" };
+  if (r) return { id: refine(r, text), src: "öğrenildi" };
   const k = keywordCategory(text, type);
-  if (k) return { id: k, src: "sözlük" };
+  if (k) return { id: refine(k, text), src: "sözlük" };
   return { id: null, src: null };
 }
 

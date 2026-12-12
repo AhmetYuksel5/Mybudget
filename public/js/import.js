@@ -173,8 +173,8 @@ function pickCategory(p) {
 
 function renderPreview() {
   const { $, esc, num } = ctx.helpers;
-  const catOpts = (p) => ctx.state.categories.filter((c) => c.type === p.type)
-    .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("")
+  const catOpts = (p) => cat.orderedCats(p.type)
+    .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(cat.catLabel(c))}</option>`).join("")
     + `<option value="${cat.TRANSFER}" ${p.transfer ? "selected" : ""}>↔ Transfer (harcama/gelir değil)</option>`
     + (p.type === "income" ? `<option value="${cat.LOAN}" ${p.categoryId === cat.LOAN ? "selected" : ""}>🏦 Kredi girişi (borç, gelir değil)</option>` : "")
     + `<option value="${cat.WORK}" ${p.work ? "selected" : ""}>💼 İş avansı / harcaması (hesaba katılmaz)</option>` + ctx.helpers.newCatOption;

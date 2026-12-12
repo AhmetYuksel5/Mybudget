@@ -47,7 +47,8 @@ export function compute() {
 
   // Kategoriler + önceki dönem
   const byCat = {};
-  const add = (o, t) => ctx.helpers.txParts(t).forEach((p) => (o[p.categoryId] = (o[p.categoryId] || 0) + conv(p.amount, t.currency)));
+  // Analizde alt kategoriler üst kategoride toplanır
+  const add = (o, t) => ctx.helpers.txParts(t).forEach((p) => { const r = ctx.helpers.rootId(p.categoryId); o[r] = (o[r] || 0) + conv(p.amount, t.currency); });
   exp.forEach((t) => add(byCat, t));
   const prevByCat = {};
   prev.filter((t) => t.type === "expense").forEach((t) => add(prevByCat, t));

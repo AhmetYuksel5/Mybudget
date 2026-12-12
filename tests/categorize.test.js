@@ -239,3 +239,17 @@ test("kredi girişi gelir sayılmaz, kredi taksidi ve kredi kartı ödemesi ayr�
   assert.equal(rows[2].loan, false);
   assert.equal(rows[2].transfer, true);
 });
+
+test("ana kategori seçilince işyerine göre alt kategoriye iner, toplamlar üst kategoride birleşir", () => {
+  const saved = state.categories;
+  state.categories = [...cats, { id: "ul", name: "Ulaşım", type: "expense" }, { id: "akar", name: "Akaryakıt", type: "expense", parentId: "ul" },
+    { id: "yk", name: "Kafe / Kahve", type: "expense", parentId: "yeme" }];
+  state.merchantRules = {};
+  assert.equal(cat.refine("ul", "SHELL MASLAK"), "akar");
+  assert.equal(cat.refine("ul", "ISPARK"), "ul"); // uygun alt kategori yoksa ana kategoride kalır
+  assert.equal(cat.merchantCategory("STARBUCKS KADIKOY", "expense").id, "yk");
+  assert.equal(cat.rootId("akar"), "ul");
+  assert.equal(cat.rootId("ul"), "ul");
+  assert.deepEqual(cat.orderedCats("expense").map((c) => c.id).slice(0, 5), ["market", "temiz", "ulasim", "yeme", "yk"]);
+  state.categories = saved;
+});

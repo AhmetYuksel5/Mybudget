@@ -218,12 +218,14 @@ fb.watchAuth(async (user) => {
     state.profile = { currency: "TRY", members: [], rates: {}, ...p };
     state.profileLoaded = true;
     migrateCash();
+    migrateSubs();
     fillSettings();
     subscribeMonth();
   }));
   unsub.push(fb.watchCategories(user.uid, (cats) => {
     state.categories = cats;
     migrateCash();
+    migrateSubs();
     render();
   }));
   $("#an-ai-out").innerHTML = "";
@@ -237,6 +239,7 @@ fb.watchAuth(async (user) => {
     state.allTx = txs;
     state.txLoaded = true;
     migrateCash();
+    migrateSubs();
     cat.bootstrapRules();
     render();
   }));
@@ -261,6 +264,29 @@ async function migrateCash() {
       await fb.saveProfile(state.user.uid, { cashMigrated: true });
     }
   } catch (e) { console.error(e); } finally { cashBusy = false; }
+}
+
+/** Büyük kategoriler bir kez alt kategorilere ayrılır; mevcut kayıtlar işyerine göre uygun alt kategoriye taşınır */
+let subsBusy = false;
+async function migrateSubs() {
+  if (subsBusy || !state.user || !state.profileLoaded || !state.txLoaded || !state.categories.length || state.profile.subcatsV1) return;
+  subsBusy = true;
+  try {
+    for (const [pname, subs] of Object.entries(cat.DEFAULT_SUBS)) {
+      const parent = state.categories.find((c) => c.type === "expense" && !c.parentId && c.name === pname);
+      if (!parent) continue;
+      for (const [name, icon] of subs) await createCategory(name, "expense", icon, parent.id);
+    }
+    const moves = new Map();
+    state.allTx.filter((t) => t.type === "expense" && !t.splits?.length).forEach((t) => {
+      const to = cat.refine(t.categoryId, t.store || t.bankNote || t.note);
+      if (to && to !== t.categoryId) (moves.get(to) || moves.set(to, []).get(to)).push(t.id);
+    });
+    let n = 0;
+    for (const [to, ids] of moves) { await fb.setCategoryMany(state.user.uid, ids, to); n += ids.length; }
+    await fb.saveProfile(state.user.uid, { subcatsV1: true });
+    if (n) toast(`Büyük kategoriler alt kategorilere ayrıldı: ${n} kayıt yerine yerleştirildi (ör. Yeme-İçme › Kafe)`);
+  } catch (e) { console.error(e); } finally { subsBusy = false; }
 }
 
 function subscribeMonth() {
@@ -517,6 +543,11 @@ function txName(t) {
   return "";
 }
 
+/** "Yeme-İçme › Kafe / Kahve" */
+function catPath(id) {
+  const r = cat.rootId(id), c = catById(id);
+  return r !== id ? `${catById(r).name} › ${c.name}` : c.name;
+}
 function txItem(t) {
   const c = catById(t.categoryId);
   const name = txName(t);
@@ -524,7 +555,7 @@ function txItem(t) {
   return `<li class="tx" data-id="${esc(t.id)}">
     <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
     <span class="tx-main"><strong>${esc(name || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.inst ? `<span class="tag">taksit ${t.inst.n}/${t.inst.of}</span>` : ""}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
-      <small>${esc(fmtDate(t.date))}${name ? " · " + esc(t.splits?.length ? t.splits.map((p) => catById(p.categoryId).name).join(" + ") : c.name) : ""}${t.member ? " · " + esc(t.member) : ""}${t.note && t.note !== name && t.source !== "import" ? " · " + esc(t.note) : ""}</small></span>
+      <small>${esc(fmtDate(t.date))}${name ? " · " + esc(t.splits?.length ? t.splits.map((p) => catById(p.categoryId).name).join(" + ") : catPath(t.categoryId)) : ""}${t.member ? " · " + esc(t.member) : ""}${t.note && t.note !== name && t.source !== "import" ? " · " + esc(t.note) : ""}</small></span>
     <span class="tx-amt ${t.type === "work" ? "work" : t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
   </li>`;
 }
@@ -537,18 +568,38 @@ function bar(label, icon, color, value, total, extra = "") {
   </div>`;
 }
 
+/** Kategoriye göre giderler: ana kategoriler tek satır, dokununca alt kategoriler açılır */
+const openCats = new Set();
 function renderBreakdown(total) {
   const by = {};
   state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) =>
     cat.txParts(t).forEach((p) => (by[p.categoryId] = (by[p.categoryId] || 0) + conv(p.amount, t.currency))));
-  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  const roots = {};
+  Object.entries(by).forEach(([id, v]) => { const r = cat.rootId(id); (roots[r] ||= { total: 0, parts: {} }).total += v; roots[r].parts[id] = v; });
+  const rows = Object.entries(roots).sort((a, b) => b[1].total - a[1].total);
   $("#cat-breakdown").innerHTML = rows.length
-    ? rows.map(([id, v]) => {
+    ? rows.map(([id, g]) => {
         const c = catById(id);
-        return bar(c.name, c.icon, c.color, v, total, ` <small class="muted">%${Math.round((v / total) * 100)}</small>`);
+        const parts = Object.entries(g.parts).sort((a, b) => b[1] - a[1]);
+        const split = parts.length > 1 || parts[0][0] !== id;
+        const open = split && openCats.has(id);
+        const head = `<div class="cat-main${split ? " has-sub" : ""}" ${split ? `data-cat-toggle="${esc(id)}" role="button" tabindex="0" aria-expanded="${open}"` : ""}>`
+          + bar(c.name, c.icon, c.color, g.total, total, ` <small class="muted">%${Math.round((g.total / total) * 100)}</small>${split ? ` <span class="chev">${open ? "▾" : "▸"}</span>` : ""}`) + "</div>";
+        const subs = open ? `<div class="cat-subs">${parts.map(([sid, v]) => {
+          const sc = sid === id ? { name: "Genel (alt kategorisiz)", icon: "•", color: c.color } : catById(sid);
+          return bar(sc.name, sc.icon, sc.color, v, g.total, ` <small class="muted">%${Math.round((v / g.total) * 100)}</small>`);
+        }).join("")}</div>` : "";
+        return head + subs;
       }).join("")
     : `<p class="muted small">Bu ay gider yok.</p>`;
 }
+$("#cat-breakdown").addEventListener("click", (e) => {
+  const id = e.target.closest("[data-cat-toggle]")?.dataset.catToggle;
+  if (!id) return;
+  openCats.has(id) ? openCats.delete(id) : openCats.add(id);
+  renderBreakdown(state.transactions.filter((t) => t.type === "expense" && !t.planned).reduce((a, t) => a + conv(t.amount, t.currency), 0));
+});
+$("#cat-breakdown").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.dataset.catToggle) { e.preventDefault(); e.target.click(); } });
 
 /** İş avansı özeti: alınan − harcanan = kalan (iade edilecek) ya da eksi ise şirketten alacak */
 function renderWork() {
@@ -852,8 +903,9 @@ $("#type-filter").addEventListener("change", renderTxList);
 function renderBudget() {
   const spent = {};
   state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) =>
-    cat.txParts(t).forEach((p) => (spent[p.categoryId] = (spent[p.categoryId] || 0) + conv(p.amount, t.currency))));
-  const cats = state.categories.filter((c) => c.type === "expense");
+    cat.txParts(t).forEach((p) => { const r = cat.rootId(p.categoryId); spent[r] = (spent[r] || 0) + conv(p.amount, t.currency); }));
+  // Limitler ana kategoriler için: alt kategorilerin harcaması üst kategoride toplanır
+  const cats = cat.orderedCats("expense").filter((c) => cat.rootId(c.id) === c.id);
   $("#budget-list").innerHTML = cats.map((c) => {
     const s = spent[c.id] || 0;
     const b = c.budget || 0;
@@ -882,39 +934,54 @@ $("#budget-list").addEventListener("change", async (e) => {
 
 function renderCategories() {
   const group = (type, title) => {
-    const cats = state.categories.filter((c) => c.type === type);
-    return `<h4>${title}</h4><div class="chips">${cats.map((c) =>
-      `<span class="chip" style="border-color:${esc(c.color)}">${esc(c.icon || "")} ${esc(c.name)}
-        <button data-del-cat="${esc(c.id)}" aria-label="${esc(c.name)} sil">×</button></span>`).join("")}</div>`;
+    const chip = (c) => `<span class="chip" style="border-color:${esc(c.color)}">${esc(c.icon || "")} ${esc(c.name)}
+        <button data-del-cat="${esc(c.id)}" aria-label="${esc(c.name)} sil">×</button></span>`;
+    const mains = cat.orderedCats(type).filter((c) => cat.rootId(c.id) === c.id);
+    return `<h4>${title}</h4><div class="cat-tree">${mains.map((m) => {
+      const kids = cat.childrenOf(m.id);
+      return `<div class="cat-node">${chip(m)}${kids.length ? `<div class="chips sub">${kids.map(chip).join("")}</div>` : ""}</div>`;
+    }).join("")}</div>`;
   };
   $("#cat-list").innerHTML = group("expense", "Gider") + group("income", "Gelir");
+  // Yeni kategori formunda üst kategori seçimi (türe göre)
+  const pf = $("#cat-form [name=parent]");
+  if (pf) {
+    const type = $("#cat-form [name=type]").value, cur = pf.value;
+    pf.innerHTML = `<option value="">Ana kategori</option>` + cat.orderedCats(type).filter((c) => cat.rootId(c.id) === c.id)
+      .map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>↳ ${esc(c.icon || "")} ${esc(c.name)} altına</option>`).join("");
+  }
 }
 
 $("#cat-list").addEventListener("click", async (e) => {
   const id = e.target.dataset.delCat;
   if (!id) return;
   const c = catById(id);
-  if (!confirm(`"${c.name}" kategorisi silinsin mi? (Mevcut işlemler silinmez)`)) return;
+  const kids = cat.childrenOf(id);
+  if (!confirm(`"${c.name}" kategorisi silinsin mi? (Mevcut işlemler silinmez)${kids.length ? `\n${kids.length} alt kategorisi ana kategori olarak kalır.` : ""}`)) return;
   await fb.deleteCategory(state.user.uid, id);
 });
 
 const PALETTE = ["#22c55e", "#f59e0b", "#6366f1", "#0ea5e9", "#ef4444", "#14b8a6", "#8b5cf6", "#ec4899", "#f97316", "#64748b"];
 /** Kategori ekler; aynı adda varsa onu döndürür. Yeni kategori listelere hemen düşsün diye yerel duruma da eklenir. */
-async function createCategory(name, type, icon) {
-  const same = state.categories.find((c) => c.type === type && c.name.toLocaleLowerCase("tr") === name.toLocaleLowerCase("tr"));
+async function createCategory(name, type, icon, parentId = "") {
+  const same = state.categories.find((c) => c.type === type && c.name.toLocaleLowerCase("tr") === name.toLocaleLowerCase("tr")
+    && (c.parentId || "") === (parentId || ""));
   if (same) return same.id;
   const order = Math.max(0, ...state.categories.map((c) => c.order || 0)) + 1;
-  const data = { name, type, icon: icon || "•", color: PALETTE[order % PALETTE.length], budget: 0, order };
+  const parent = parentId && state.categories.find((c) => c.id === parentId);
+  const data = { name, type, icon: icon || parent?.icon || "•", color: parent?.color || PALETTE[order % PALETTE.length], budget: 0, order,
+    ...(parent ? { parentId } : {}) };
   const ref = await fb.addCategory(state.user.uid, data);
   if (!state.categories.some((c) => c.id === ref.id)) state.categories = [...state.categories, { id: ref.id, ...data }];
   return ref.id;
 }
+$("#cat-form [name=type]").addEventListener("change", renderCategories);
 $("#cat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const name = f.elements.name.value.trim();
   if (!name) return;
-  await createCategory(name, f.type.value, f.icon.value.trim());
+  await createCategory(name, f.type.value, f.icon.value.trim(), f.elements.parent?.value || "");
   f.reset();
   toast("Kategori eklendi");
 });
@@ -1208,9 +1275,8 @@ function fillCategoryOptions(type, selected) {
     lastCat = txForm.categoryId.value;
     return;
   }
-  const cats = state.categories.filter((c) => c.type === type);
-  txForm.categoryId.innerHTML = cats.map((c) =>
-    `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("") + newCatOption;
+  txForm.categoryId.innerHTML = cat.orderedCats(type).map((c) =>
+    `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(cat.catLabel(c))}</option>`).join("") + newCatOption;
   lastCat = txForm.categoryId.value;
 }
 
@@ -1469,7 +1535,7 @@ $("#export-btn").addEventListener("click", async () => {
 });
 
 // ---------- PWA ----------
-const helpers = { buildEvents, txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
+const helpers = { rootId: cat.rootId, buildEvents, txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
 ins.init({ fb, state, helpers, cat });
 helpers.reviewCount = (periods) => periods.reduce((a, p) => a + ins.reviewQueue(p).length, 0);
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));

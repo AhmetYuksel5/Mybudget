@@ -1,6 +1,6 @@
 // Basit service worker: uygulama kabuğunu önbelleğe alır, çevrimdışı açılabilsin.
 // Veriler Firestore'un kendi çevrimdışı önbelleğinde tutulur.
-const CACHE = "my-budget-v20";
+const CACHE = "my-budget-v21";
 const SHELL = ["/", "/index.html", "/css/app.css", "/js/app.js", "/js/import.js", "/js/analysis.js", "/js/categorize.js", "/js/text.js", "/js/insights.js", "/js/groups.js", "/js/firebase.js", "/js/vault.js", "/js/firebase-config.js",
   "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
 

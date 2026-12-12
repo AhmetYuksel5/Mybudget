@@ -67,7 +67,7 @@ export function subscriptions(month = ctx.state.month) {
 /** Sabit gider: düzenli kayıt, taksit, kira/fatura türü kategori ya da tekrar eden abonelik */
 export function isFixed(t, subs) {
   if (t.recurringId || t.inst) return true;
-  if (FIXED_RE.test(ctx.helpers.catById(t.categoryId).name)) return true;
+  if (FIXED_RE.test(ctx.helpers.catById(t.categoryId).name) || FIXED_RE.test(ctx.helpers.catById(ctx.helpers.rootId(t.categoryId)).name)) return true;
   const s = subs?.get(merchantOf(t).key);
   return !!s && s.months >= 3;
 }
@@ -85,7 +85,7 @@ export function summary() {
   const prevExp = sum(state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= pr.start && t.date <= pr.end));
 
   // Kategori değişimi (bölünmüş fişler parçalarıyla)
-  const byCat = (list) => { const o = {}; list.forEach((t) => ctx.helpers.txParts(t).forEach((p) => (o[p.categoryId] = (o[p.categoryId] || 0) + conv(p.amount, t.currency)))); return o; };
+  const byCat = (list) => { const o = {}; list.forEach((t) => ctx.helpers.txParts(t).forEach((p) => { const r = ctx.helpers.rootId(p.categoryId); o[r] = (o[r] || 0) + conv(p.amount, t.currency); })); return o; };
   const cur = byCat(exp), prev = byCat(state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= pr.start && t.date <= pr.end));
   const top = Object.entries(cur).sort((a, b) => b[1] - a[1])[0];
   const rise = Object.entries(cur).map(([id, v]) => [id, v - (prev[id] || 0), prev[id] || 0]).filter((x) => x[2] > 0).sort((a, b) => b[1] - a[1])[0];

@@ -319,3 +319,12 @@ dialog input[type=file] { margin: .5rem 0; }
 .loan-row + .loan-row { border-top: 1px solid var(--border); }
 .loan-row small { display: block; margin-top: .25rem; }
 .tx-amt.loan { color: #0369a1; }
+
+/* Alt kategoriler */
+.cat-main.has-sub { cursor: pointer; border-radius: 8px; }
+.cat-main.has-sub:hover { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.cat-main .chev { color: var(--muted); margin-left: .25rem; }
+.cat-subs { margin: -.2rem 0 .6rem .9rem; padding-left: .7rem; border-left: 2px solid var(--border); font-size: .9em; }
+.cat-tree { display: grid; gap: .5rem; }
+.cat-node .chips.sub { margin: .35rem 0 0 1rem; padding-left: .6rem; border-left: 2px solid var(--border); }
+.cat-node .chips.sub .chip { font-size: .8rem; }
