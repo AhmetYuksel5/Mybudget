@@ -406,15 +406,23 @@ $("#vault-setup-form").addEventListener("submit", async (e) => {
   }
 });
 $("#vault-code-ok").addEventListener("change", (e) => ($("#vault-code-done").disabled = !e.target.checked));
-$("#vault-code-copy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(pendingVault.code); toast("Kopyalandı"); } catch { toast("Kopyalanamadı, elle yaz."); }
-});
-$("#vault-code-save").addEventListener("click", () => {
-  const text = `My Budget kurtarma kodu\n\n${pendingVault.code}\n\nHesap: ${state.user?.email || ""}\nTarih: ${new Date().toLocaleString("tr-TR")}\n\nKasa şifreni unutursan verilerini yalnızca bu kodla açabilirsin. Kimseyle paylaşma.\n`;
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: "my-budget-kurtarma-kodu.txt" });
+// Kurtarma kodunu saklama yolları: kopyala, dosya, kendine e-posta (e-posta, kullanıcının kendi posta uygulamasıyla gider; sunucumuzdan geçmez)
+const rcText = (code) => `My Budget kurtarma kodu\n\n${code}\n\nHesap: ${state.user?.email || ""}\nTarih: ${new Date().toLocaleString("tr-TR")}\nUygulama: https://my-budget-0000.web.app\n\nKasa şifreni unutursan verilerini yalnızca bu kodla açabilirsin (giriş ekranında "Kurtarma kodu ile aç"). Kimseyle paylaşma; ekran görüntüsünü de paylaşma.\n`;
+async function rcCopy(code) { try { await navigator.clipboard.writeText(code); toast("Kopyalandı"); } catch { toast("Kopyalanamadı, elle yaz."); } }
+function rcSave(code) {
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([rcText(code)], { type: "text/plain" })), download: "my-budget-kurtarma-kodu.txt" });
   a.click();
   URL.revokeObjectURL(a.href);
-});
+}
+function rcMail(code) {
+  const to = state.user?.email || "";
+  const a = Object.assign(document.createElement("a"), { href: `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent("My Budget kurtarma kodum")}&body=${encodeURIComponent(rcText(code))}` });
+  document.body.appendChild(a); a.click(); a.remove();
+  toast("Posta uygulaman açılıyor: gönder'e basmayı unutma");
+}
+$("#vault-code-copy").addEventListener("click", () => rcCopy(pendingVault.code));
+$("#vault-code-save").addEventListener("click", () => rcSave(pendingVault.code));
+$("#vault-code-mail").addEventListener("click", () => rcMail(pendingVault.code));
 $("#vault-code-done").addEventListener("click", async () => {
   const uid = state.user.uid;
   vaultBusy(true);
