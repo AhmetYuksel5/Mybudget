@@ -145,6 +145,21 @@
           <div class="card stat balance"><span>Kalan</span><strong id="sum-balance">0</strong></div>
         </div>
 
+        <div class="card story-card" id="story-card">
+          <h3>Bu ay ne oldu?</h3>
+          <div id="story"></div>
+        </div>
+
+        <div class="card" id="review-card" hidden>
+          <div class="card-head">
+            <h3>👀 Bakılacaklar <span id="review-count" class="badge"></span></h3>
+            <button class="link small" id="review-all-ok" type="button">Hepsi tamam</button>
+          </div>
+          <p class="muted small">Gözden kaçmasın diye ayırdıklarımız. Sorun yoksa ✓ ile onayla, bir daha sorulmaz.</p>
+          <ul id="review-list" class="review-list"></ul>
+          <button class="link" id="review-more" type="button" hidden></button>
+        </div>
+
         <div class="card">
           <h3>Kategoriye göre giderler</h3>
           <div id="cat-breakdown" class="breakdown"></div>
@@ -202,6 +217,10 @@
             <option value="">Tümü</option>
             <option value="expense">Giderler</option>
             <option value="income">Gelirler</option>
+          </select>
+          <select id="tx-view" aria-label="Görünüm">
+            <option value="group">Gruplu</option>
+            <option value="flat">Tek tek</option>
           </select>
         </div>
         <div class="actions-row">

@@ -1,5 +1,6 @@
 // My Budget — ana uygulama mantığı
 import * as cat from "./categorize.js";
+import * as ins from "./insights.js";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -107,7 +108,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.remove("show"), 2500);
+  toast._t = setTimeout(() => t.classList.remove("show"), Math.max(2500, msg.length * 60));
 }
 const TRANSFER_CAT = { id: "transfer", name: "Transfer", icon: "↔", color: "#64748b" };
 const WORK_CAT = { id: "work", name: "İş (hesaba katılmaz)", icon: "💼", color: "#78716c" };
@@ -450,6 +451,8 @@ function render() {
   $("#sum-balance").textContent = money(income - expense);
   $("#sum-balance").classList.toggle("neg", income - expense < 0);
 
+  renderStory();
+  renderReview();
   renderBreakdown(expense);
   renderMembers(expense);
   renderWork();
@@ -488,7 +491,7 @@ function txItem(t) {
   const sign = t.type === "income" || (t.type === "work" && t.dir === "in") ? "+" : t.type === "transfer" ? "↔ " : "−";
   return `<li class="tx" data-id="${esc(t.id)}">
     <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
-    <span class="tx-main"><strong>${esc(name || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
+    <span class="tx-main"><strong>${esc(name || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.inst ? `<span class="tag">taksit ${t.inst.n}/${t.inst.of}</span>` : ""}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
       <small>${esc(fmtDate(t.date))}${name ? " · " + esc(t.splits?.length ? t.splits.map((p) => catById(p.categoryId).name).join(" + ") : c.name) : ""}${t.member ? " · " + esc(t.member) : ""}${t.note && t.note !== name && t.source !== "import" ? " · " + esc(t.note) : ""}</small></span>
     <span class="tx-amt ${t.type === "work" ? "work" : t.type}">${sign}${esc(money(t.amount, t.currency || "TRY"))}</span>
   </li>`;
@@ -548,8 +551,104 @@ function renderTxList() {
     const hay = `${cat.txParts(t).map((p) => catById(p.categoryId).name).join(" ")} ${t.store || ""} ${t.note || ""} ${t.member || ""}`.toLocaleLowerCase("tr");
     return hay.includes(q);
   });
-  $("#tx-list").innerHTML = list.map(txItem).join("") || emptyLi("Kayıt bulunamadı.");
+  if (!list.length) return ($("#tx-list").innerHTML = emptyLi("Kayıt bulunamadı."));
+  if (q || $("#tx-view").value === "flat") return ($("#tx-list").innerHTML = list.map(txItem).join(""));
+  // Gruplu görünüm: aynı işyerinin işlemleri tek satırda toplanır, dokununca açılır
+  $("#tx-list").innerHTML = ins.groupTx(list).map((g) => {
+    if (g.list.length === 1) return txItem(g.list[0]);
+    const c = g.small ? { icon: "🪙", color: "#94a3b8" } : catById(g.list[0].categoryId);
+    const note = g.type === "transfer" ? " · harcama sayılmaz" : g.type === "work" ? " · hesaba katılmaz" : "";
+    const sign = g.type === "income" ? "+" : g.type === "expense" ? "−" : "";
+    const planned = g.list.every((t) => t.planned);
+    return `<li class="tx-group"><details data-group="${esc(g.key)}" ${openGroups.has(g.key) ? "open" : ""}>
+      <summary><span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
+        <span class="tx-main"><strong>${esc(g.name)}</strong><small>${g.list.length} işlem${g.small ? " · her biri küçük tutarlı" : ""}${planned ? " · planlı" : ""}${note} · son ${esc(fmtDate(g.list[0].date))}</small></span>
+        <span class="tx-amt ${g.type === "work" ? "work" : g.type}">${g.type === "transfer" ? "↔" : sign + esc(money(g.total))}</span><span class="chev" aria-hidden="true">▸</span></summary>
+      <ul class="tx-list">${g.list.map(txItem).join("")}</ul></details></li>`;
+  }).join("");
 }
+const openGroups = new Set();
+$("#tx-list").addEventListener("toggle", (e) => {
+  const k = e.target.dataset?.group;
+  if (k) e.target.open ? openGroups.add(k) : openGroups.delete(k);
+}, true);
+$("#tx-view").addEventListener("change", renderTxList);
+
+// ---------- "Bu ay ne oldu?" ----------
+function renderStory() {
+  const d = ins.summary();
+  const lines = [];
+  const per = periodLabel(d.month);
+  if (!d.income && !d.expense) {
+    $("#story").innerHTML = `<p class="muted">${esc(per)} döneminde henüz gerçekleşen kayıt yok. Ekstre yükleyince burada sade bir özet göreceksin.</p>`;
+  } else {
+    lines.push(`<b>${esc(per)}</b>: ${esc(money(d.income))} gelir, ${esc(money(d.expense))} gider (${d.count} harcama).`);
+    if (d.prevExp > 0 && d.expense > 0) {
+      const diff = d.expense - d.prevExp, pct = Math.round((Math.abs(diff) / d.prevExp) * 100);
+      if (pct >= 3) lines.push(`Geçen döneme göre <b class="${diff > 0 ? "out" : "in"}">${esc(money(Math.abs(diff), undefined, 0))} ${diff > 0 ? "daha fazla" : "daha az"}</b> harcadın (%${pct}).`);
+      else lines.push("Harcaman geçen dönemle hemen hemen aynı.");
+    }
+    if (d.top) { const c = catById(d.top[0]); lines.push(`En çok ${esc(c.icon || "")} <b>${esc(c.name)}</b>: ${esc(money(d.top[1], undefined, 0))} (%${Math.round((d.top[1] / d.expense) * 100)}).`); }
+    if (d.rise && d.rise[1] >= Math.max(200, d.rise[2] * 0.15) && d.rise[0] !== d.top?.[0]) {
+      const c = catById(d.rise[0]); lines.push(`En çok artan: ${esc(c.icon || "")} <b>${esc(c.name)}</b> (+${esc(money(d.rise[1], undefined, 0))}).`);
+    }
+    if (d.biggest) lines.push(`En büyük tek harcama: <b>${esc(txName(d.biggest) || catById(d.biggest.categoryId).name)}</b> ${esc(money(d.biggest.amount, d.biggest.currency || "TRY", 0))} (${esc(fmtDate(d.biggest.date))}).`);
+    let html = `<ul class="story">${lines.map((l) => `<li>${l}</li>`).join("")}</ul>`;
+    if (d.expense > 0) {
+      const fp = Math.round((d.fixed / d.expense) * 100);
+      html += `<div class="split-bar" role="img" aria-label="Sabit %${fp}, değişken %${100 - fp}"><span class="fixed" style="width:${fp}%"></span><span class="var" style="width:${100 - fp}%"></span></div>
+        <div class="split-legend"><span><i class="dot fixed"></i>Sabit (kira, fatura, taksit, abonelik) <b>${esc(money(d.fixed, undefined, 0))}</b></span>
+        <span><i class="dot var"></i>Kontrol edebildiğin kısım <b>${esc(money(d.variable, undefined, 0))}</b></span></div>`;
+    }
+    $("#story").innerHTML = html;
+  }
+  if (d.daily) {
+    const x = d.daily;
+    const until = x.horizon ? `Sonraki gelire${x.nextName ? ` (${esc(x.nextName)})` : ""} ${x.days} gün var` : `Dönem sonuna ${x.days} gün var`;
+    const extra = x.plannedOut > 0 ? ` (bekleyen ${esc(money(x.plannedOut, undefined, 0))} planlı ödeme düşüldü)` : "";
+    $("#story").insertAdjacentHTML("beforeend", x.left >= 0
+      ? `<div class="allowance"><span>${until}${extra}.</span><strong>Günde ${esc(money(x.perDay, undefined, 0))}</strong><small>harcayabilirsin · kalan ${esc(money(x.left, undefined, 0))}</small></div>`
+      : `<div class="allowance neg"><span>${until}${extra}.</span><strong>${esc(money(-x.left, undefined, 0))} açık</strong><small>bu dönemin geliri planlı ödemeleri karşılamıyor</small></div>`);
+  }
+}
+
+// ---------- Bakılacaklar ----------
+let reviewAll = false;
+function renderReview() {
+  const q = ins.reviewQueue();
+  $("#review-card").hidden = q.length === 0;
+  $("#review-count").textContent = q.length;
+  const shown = reviewAll ? q : q.slice(0, 5);
+  $("#review-list").innerHTML = shown.map((r) => {
+    const t = r.tx;
+    return `<li class="review" data-kind="${r.kind}">
+      <div class="rv-main"><b>${esc(r.label)}</b>
+        <span>${esc(txName(t) || catById(t.categoryId).name)} · ${esc(money(t.amount, t.currency || "TRY"))} · ${esc(fmtDate(t.date))}</span>
+        ${r.text ? `<small class="muted">${esc(r.text)}</small>` : ""}</div>
+      <div class="rv-act">
+        <button class="btn small" type="button" data-rv-ok="${esc(t.id)}" title="Sorun yok">✓</button>
+        <button class="btn small" type="button" data-rv-open="${esc(t.id)}">${r.kind === "uncat" ? "Kategori seç" : "Aç"}</button>
+        ${r.kind === "dup" ? `<button class="btn small btn-danger" type="button" data-rv-del="${esc(t.id)}">Sil</button>` : ""}
+      </div></li>`;
+  }).join("");
+  $("#review-more").hidden = q.length <= 5;
+  $("#review-more").textContent = reviewAll ? "Daha az göster" : `Tümünü göster (${q.length})`;
+}
+$("#review-more").addEventListener("click", () => { reviewAll = !reviewAll; renderReview(); });
+$("#review-all-ok").addEventListener("click", async () => {
+  const q = ins.reviewQueue();
+  if (!q.length || !confirm(`${q.length} kaydın hepsi gözden geçirildi olarak işaretlensin mi?`)) return;
+  await Promise.all(q.map((r) => fb.updateTransaction(state.user.uid, r.tx.id, { reviewed: true })));
+  toast("Hepsi onaylandı");
+});
+$("#review-list").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const uid = state.user.uid;
+  if (b.dataset.rvOk) { b.disabled = true; await fb.updateTransaction(uid, b.dataset.rvOk, { reviewed: true }); }
+  else if (b.dataset.rvOpen) { const t = state.allTx.find((x) => x.id === b.dataset.rvOpen); if (t) openTx(t); }
+  else if (b.dataset.rvDel && confirm("Bu kayıt silinsin mi? (Çift çekim değilse vazgeç)")) { await fb.deleteTransaction(uid, b.dataset.rvDel); toast("Silindi"); }
+});
 $("#search").addEventListener("input", renderTxList);
 $("#type-filter").addEventListener("change", renderTxList);
 
@@ -1100,7 +1199,9 @@ $("#export-btn").addEventListener("click", async () => {
 });
 
 // ---------- PWA ----------
-const helpers = { txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
+const helpers = { buildEvents, txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
+ins.init({ fb, state, helpers });
+helpers.reviewCount = (periods) => periods.reduce((a, p) => a + ins.reviewQueue(p).length, 0);
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));
 let analysis = null;
 import("./analysis.js").then((m) => { m.setup({ fb, state, helpers }); analysis = m; render(); });

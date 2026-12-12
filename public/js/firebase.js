@@ -13,7 +13,7 @@ import { firebaseConfig, AI_MODEL, RECAPTCHA_SITE_KEY } from "./firebase-config.
 import { merchantKey, productKey } from "./text.js";
 import * as vault from "./vault.js";
 export { vault };
-export { merchantKey, merchantWords, merchantName, productKey, shortName } from "./text.js";
+export { merchantKey, merchantWords, merchantName, productKey, shortName, parseInstallment } from "./text.js";
 
 // Yerel geliştirme: localhost'ta ve ayar yoksa Firebase emülatörlerine bağlan (npm run serve).
 const useEmulator = ["localhost", "127.0.0.1"].includes(location.hostname) && !firebaseConfig.apiKey;

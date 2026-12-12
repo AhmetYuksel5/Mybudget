@@ -104,3 +104,22 @@ export function productKey(name) {
     .replace(/[^a-z ]+/g, " ").split(" ").filter((w) => w.length > 1 && !["lt", "ml", "gr", "kg", "li", "lu", "lık", "luk", "adet"].includes(w))
     .slice(0, 4).join(" ").slice(0, 60);
 }
+
+/** Ekstre açıklamasındaki taksit bilgisi: "TAKSIT 2/6", "2/6 TAKSİT", "Taksit: 02/06", "TKS 3/12", "(2/6)" -> {n:2, of:6}; yoksa null */
+export function parseInstallment(text) {
+  const s = String(text || "").replace(/İ/g, "I").replace(/ı/g, "i");
+  const pats = [
+    /taks[i]?t\w*\D{0,8}?(\d{1,2})\s*[\/.]\s*(\d{1,2})(?!\d)/i,
+    /(?<![\d\/.])(\d{1,2})\s*\/\s*(\d{1,2})\s*\.?\s*taks/i,
+    /(?<![\d\/.])(\d{1,2})\s*\.\s*taks[i]?t\w*\s*\/\s*(\d{1,2})(?!\d)/i,
+    /\btk?s\.?\s*(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/i,
+    /\(\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*\)/,
+  ];
+  for (const re of pats) {
+    const m = s.match(re);
+    if (!m) continue;
+    const n = Number(m[1]), of = Number(m[2]);
+    if (n >= 1 && of >= 2 && of <= 48 && n <= of) return { n, of };
+  }
+  return null;
+}

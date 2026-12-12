@@ -287,7 +287,7 @@ export function classifyRows(rows) {
     const accs = imported.get(`${p.date}|${p.amount}|${p.type}`);
     // Hesap adı biliniyorsa yalnızca aynı hesaptaki aynı hareket tekrar sayılır
     p.dup = !!accs && (!p.account || accs.has("") || accs.has(p.account));
-    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false });
+    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false, inst: null });
   });
   // Aynı hesabın çakışan iki ekstresi (ör. Kasım ve Aralık dökümünde ortak günler): ikinci kopya alınmaz
   const seen = new Map();
@@ -307,10 +307,38 @@ export function classifyRows(rows) {
     if (pair?.tx) Object.assign(p, { transfer: true, pair: pair.tx, why: `karşılığı ${pair.tx.account || "diğer hesap"}: ${pair.tx.bankNote || pair.tx.note}` });
     else if (pair?.row) Object.assign(p, { transfer: true, pairRow: pair.row, why: `karşılığı ${pair.row.account || pair.row.file}: ${pair.row.note}` });
     if (p.transfer) return;
+    // Taksitli alışveriş: daha önce planlanmış aynı taksit varsa onunla eşleşir (yeni kayıt açılmaz)
+    const inst = p.type === "expense" ? ctx.fb.parseInstallment(p.note) : null;
+    if (inst) {
+      p.inst = { ...inst, m: ctx.fb.merchantKey(p.note), a: p.amount };
+      const t = findInstallment(p.inst, (t) => t.planned && !usedPlan.has(t.id));
+      if (t) { p.plan = { planned: t, key: t.id }; p.usePlan = true; usedPlan.add(t.id); return; }
+    }
     const m = findReceiptFor(p, used);
     if (m) { p.match = m.tx; p.ambiguous = m.ambiguous; p.useMatch = !m.ambiguous; used.add(m.tx.id); return; }
     const pl = findPlannedFor(p, usedPlan);
     if (pl) { p.plan = pl; p.usePlan = true; usedPlan.add(pl.key); }
   });
   return rows;
+}
+
+// ---------- Taksitler ----------
+const sameInst = (a, b) => a.m === b.m && a.of === b.of && Math.abs((a.a || 0) - (b.a || 0)) <= Math.max(1, (b.a || 0) * 0.03);
+/** Aynı alışverişin n. taksidi (kayıtlı ya da planlı) */
+export function findInstallment(inst, filter = () => true, n = inst.n) {
+  return ctx.state.allTx.find((t) => t.inst && t.inst.n === n && sameInst(t.inst, inst) && filter(t)) || null;
+}
+/** Taksitli satırdan sonraki taksitlerin planlı kayıtları (zaten kayıtlı olanlar hariç). Tarih: her ay aynı gün */
+export function futureInstallments(row) {
+  const inst = row.inst;
+  if (!inst || inst.n >= inst.of) return [];
+  const [y, mo, d] = row.date.split("-").map(Number);
+  const out = [];
+  for (let k = inst.n + 1; k <= inst.of; k++) {
+    if (findInstallment(inst, () => true, k)) continue;
+    const m = shiftMonth(`${y}-${String(mo).padStart(2, "0")}`, k - inst.n);
+    const date = `${m}-${String(Math.min(d, daysInMonth(m))).padStart(2, "0")}`;
+    out.push({ date, inst: { ...inst, n: k } });
+  }
+  return out;
 }

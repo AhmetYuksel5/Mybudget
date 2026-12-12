@@ -175,3 +175,27 @@ test("iş harcaması fişi bankayla eşleşir, iş kayıtları tekrar kontrolün
   const rows = cat.classifyRows([{ date: "2026-12-14", amount: 10000, type: "income", note: "IS AVANSI", account: "Garanti hesap", file: "h.xlsx" }]);
   assert.equal(rows[0].dup, true);
 });
+
+test("taksit bilgisi ekstre açıklamasından okunur, tarihler yanlışlıkla taksit sanılmaz", () => {
+  assert.deepEqual(text.parseInstallment("TEKNOSA KADIKOY TAKSİT 2/6"), { n: 2, of: 6 });
+  assert.deepEqual(text.parseInstallment("3/12 TAKSIT VATAN"), { n: 3, of: 12 });
+  assert.deepEqual(text.parseInstallment("Taksit: 02/06 IKEA"), { n: 2, of: 6 });
+  assert.equal(text.parseInstallment("SATIS 12/11/2026"), null);
+  assert.equal(text.parseInstallment("MIGROS 4512"), null);
+  assert.equal(text.parseInstallment("taksit 7/6"), null);
+});
+
+test("taksitli satırın kalan taksitleri her ay aynı gün planlanır, kayıtlı olanlar atlanır", () => {
+  state.allTx = [];
+  const rows = [{ date: "2026-11-30", amount: 500, type: "expense", note: "TEKNOSA TAKSIT 2/4", file: "a" }];
+  cat.classifyRows(rows);
+  assert.deepEqual({ n: rows[0].inst.n, of: rows[0].inst.of, m: rows[0].inst.m }, { n: 2, of: 4, m: "teknosa" });
+  assert.deepEqual(cat.futureInstallments(rows[0]).map((f) => f.date), ["2026-12-30", "2027-01-30"]);
+  // 3. taksit zaten planlı: bir sonraki ekstrede o planla eşleşir, yeniden planlanmaz
+  state.allTx = [{ id: "p3", planned: true, type: "expense", amount: 500, date: "2026-12-30", inst: { n: 3, of: 4, m: "teknosa", a: 500 } }];
+  assert.deepEqual(cat.futureInstallments(rows[0]).map((f) => f.inst.n), [4]);
+  const next = [{ date: "2026-12-29", amount: 500, type: "expense", note: "TEKNOSA TAKSIT 3/4", file: "b" }];
+  cat.classifyRows(next);
+  assert.equal(next[0].plan?.planned?.id, "p3");
+  state.allTx = [];
+});

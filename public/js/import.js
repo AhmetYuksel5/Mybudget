@@ -65,7 +65,7 @@ function detectHeader(rows) {
 }
 
 /** Başlık satırına göre sütunları ve tutar işaretini tahmin eder */
-function guessMapping(sheet) {
+function guessMapping(sheet, fileName = "") {
   const headerIdx = detectHeader(sheet);
   const header = (sheet[headerIdx] || []).map((h, i) => String(h || `Sütun ${i + 1}`).trim());
   const find = (re) => header.findIndex((h) => re.test(h.toLocaleLowerCase("tr")));
@@ -76,7 +76,11 @@ function guessMapping(sheet) {
   if (ai === ci) ai = find(/tutar|borç|borc/);
   // İşaret tahmini: pozitifler çoğunluktaysa kredi kartı ekstresi
   const vals = sheet.slice(headerIdx + 1).map((r) => parseNum(r[ai])).filter(Number.isFinite);
-  const card = vals.filter((v) => v > 0).length >= vals.filter((v) => v < 0).length;
+  // Başlıkta hesap türü açıkça yazıyorsa ona güvenilir: banka hesabında + giriş, kartta + harcamadır
+  const head = sheet.slice(0, headerIdx + 1).flat().join(" ") + " " + fileName;
+  const t = head.replace(/İ/g, "I").replace(/ı/g, "i");
+  const isCard = /kredi ?kart|kart ekstre|card/i.test(t), isAcc = /vadesiz|hesap hareket|hesap d[oö]k[uü]m|iban|hesap no/i.test(t);
+  const card = isCard !== isAcc ? isCard : vals.filter((v) => v > 0).length >= vals.filter((v) => v < 0).length;
   return { headerIdx, header, di, de, ai, ci, card };
 }
 
@@ -172,13 +176,18 @@ function renderPreview() {
     + `<option value="${cat.WORK}" ${p.work ? "selected" : ""}>💼 İş avansı / harcaması (hesaba katılmaz)</option>` + ctx.helpers.newCatOption;
   const planCell = (p, i) => !p.plan ? "" : `<br><label class="small"><input type="checkbox" data-plan="${i}" ${p.usePlan ? "checked" : ""} />
       📅 planlıyla eşleştir: ${esc(p.plan.recurring ? `${p.plan.recurring.name} (${p.plan.occurrence})` : `${p.plan.planned.note || ""} · ${p.plan.planned.date}`)}</label>`;
+  const instCell = (p) => {
+    if (!p.inst || p.dup) return "";
+    const left = cat.futureInstallments(p).length;
+    return ` <span class="tag">taksit ${p.inst.n}/${p.inst.of}${p.plan?.planned?.inst ? " · planlıyla eşleşti" : left ? ` · kalan ${left} taksit plana eklenecek` : ""}</span>`;
+  };
   const whyCell = (p) => p.transfer && p.why ? `<br><small class="muted">↔ ${esc(p.why)}</small>` : "";
   const matchCell = (p, i) => !p.match ? "" : `<br><label class="small"><input type="checkbox" data-match="${i}" ${p.useMatch ? "checked" : ""} />
       🧾 fişle eşleştir: ${esc(p.match.store || p.match.note || "")} · ${esc(p.match.date)}${p.match.splits ? " · bölünmüş" : ""}</label>${p.ambiguous ? ' <span class="tag warn">birden çok aday</span>' : ""}`;
   $("#import-preview").innerHTML = `<tr><th></th><th>Tarih</th><th>Açıklama</th><th>Kategori</th><th class="num">Tutar</th></tr>` +
     parsed.map((p, i) => `<tr class="${p.dup ? "dup" : ""}">
       <td><input type="checkbox" data-inc="${i}" ${p.include ? "checked" : ""} /></td>
-      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || ctx.fb.shortName(p.note))}<br><small class="muted">${files.length > 1 ? `${esc(p.account || p.file)} · ` : ""}${esc(p.note)}</small>${p.src && !p.changed ? ` <span class="tag">${TAGS[p.src]}</span>` : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}${matchCell(p, i)}${planCell(p, i)}${whyCell(p)}</td>
+      <td>${esc(p.date)}</td><td class="desc">${esc(p.merchant || ctx.fb.shortName(p.note))}<br><small class="muted">${files.length > 1 ? `${esc(p.account || p.file)} · ` : ""}${esc(p.note)}</small>${p.src && !p.changed ? ` <span class="tag">${TAGS[p.src]}</span>` : ""}${p.dup ? ' <span class="tag">kayıtlı</span>' : ""}${instCell(p)}${matchCell(p, i)}${planCell(p, i)}${whyCell(p)}</td>
       <td><select data-cat="${i}" ${p.match && p.useMatch && p.match.splits && !p.changed ? "disabled" : ""}>${catOpts(p)}</select></td>
       <td class="num ${p.type === "income" ? "in" : "out"}">${p.type === "income" ? "+" : "−"}${num(p.amount)}</td></tr>`).join("");
   const dups = parsed.filter((p) => p.dup).length;
@@ -263,7 +272,7 @@ export function setup(c) {
       try {
         if (/\.(csv|xlsx|xls)$/i.test(file.name)) {
           const sheet = await readSheet(file);
-          const map = guessMapping(sheet);
+          const map = guessMapping(sheet, file.name);
           const head = sheet.slice(0, map.headerIdx + 1).flat().join(" ");
           files.push({ name: file.name, size: file.size, sheet, map, rows: sheetToRows(sheet, map), account: cat.guessAccount(file.name, head) });
         } else {
@@ -353,13 +362,28 @@ export function setup(c) {
         date: p.date, note: noteOf(p), bankNote: p.note.slice(0, 200), match: "bank", member, planned: false, source: "import" };
       if (p.work) t.dir = p.type === "income" ? "in" : "out";
       if (p.account) t.account = p.account;
+      if (p.inst && !p.transfer && !p.work) t.inst = p.inst;
       // Düzenli gelir/gider (maaş, kira…) bu ay gerçekleşti: planlanan satır gerçek kayda dönüşür
       if (!p.transfer && !p.work && p.plan?.recurring && p.usePlan) Object.assign(t, { recurringId: p.plan.recurring.id, occurrence: p.plan.occurrence });
       return t;
     });
+    // Taksitli alışverişlerin kalan taksitleri ileri tarihli planlı kayıt olur (dökümde ve bakiyede görünür)
+    const instRows = rows.filter((p) => p.inst && !p.transfer && !p.work);
+    const ik = (i) => `${i.m}|${i.of}|${Math.round(i.a)}|${i.n}`;
+    const realInst = new Set(instRows.map((p) => ik(p.inst)));
+    const instPlans = new Map();
+    instRows.forEach((p) => cat.futureInstallments(p).forEach((f) => {
+      const k = ik(f.inst);
+      if (realInst.has(k) || instPlans.has(k)) return;
+      instPlans.set(k, { type: "expense", amount: p.amount, currency, categoryId: p.categoryId, date: f.date,
+        note: `${noteOf(p)} · taksit ${f.inst.n}/${f.inst.of}`.slice(0, 200), member, planned: true, source: "installment", inst: f.inst,
+        ...(p.account ? { account: p.account } : {}) });
+    }));
+    list.push(...instPlans.values());
     // Başka hesaptaki karşılığı da transfere çevrilir (ör. kart ekstresindeki "ödeme" girişi)
     const pairs = rows.filter((p) => p.transfer && p.pair && p.pair.type !== "transfer").map((p) => p.pair.id);
     $("#import-save").disabled = true;
+    const before = c.state.allTx.length;
     try {
       await Promise.all(toPlanned.map((p) => c.fb.updateTransaction(uid, p.plan.planned.id, {
         planned: false, date: p.date, amount: p.amount, bankNote: p.note.slice(0, 200), match: "bank", source: "import",
@@ -380,9 +404,14 @@ export function setup(c) {
       rows.filter((p) => !p.work).forEach((p) => learn.set(c.fb.merchantKey(p.note), p));
       learn.forEach((p, key) => key && cat.learnMerchant(p.note, p.transfer ? cat.TRANSFER : p.categoryId));
       const nT = rows.filter((p) => p.transfer).length;
-      toast(`${list.length} hareket eklendi` + (toMatch.length ? `, ${toMatch.length} fiş bankayla teyit edildi` : "")
-        + (toPlanned.length ? `, ${toPlanned.length} planlı kayıt gerçekleşti` : "") + (nT ? `, ${nT} transfer` : ""));
       dlg.close();
+      // Yeni kayıtlar listeye düşünce (şifre çözme bitince) kaç tanesine bakılması gerektiği söylenir
+      for (let i = 0; i < 30 && c.state.allTx.length < before + list.length - 1 && list.length; i++) await new Promise((r) => setTimeout(r, 100));
+      const periods = [...new Set(rows.map((p) => c.helpers.periodOf(p.date)))];
+      const nReview = c.helpers.reviewCount?.(periods) || 0;
+      toast(`${list.length - instPlans.size} hareket eklendi` + (toMatch.length ? `, ${toMatch.length} fiş bankayla teyit edildi` : "")
+        + (toPlanned.length ? `, ${toPlanned.length} planlı kayıt gerçekleşti` : "") + (nT ? `, ${nT} transfer` : "") + (instPlans.size ? `, ${instPlans.size} gelecek taksit plana eklendi` : "")
+        + (nReview ? `. ${nReview} tanesine bakman gerekiyor (Özet › Bakılacaklar)` : ". Bakılacak bir şey yok 👍"));
     } catch (err) {
       toast("Hata: " + (err.code || err.message));
       $("#import-save").disabled = false;
