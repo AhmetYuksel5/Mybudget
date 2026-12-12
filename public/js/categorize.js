@@ -177,6 +177,20 @@ export function txParts(t) {
 // ---------- Fiş ↔ banka eşleştirme ----------
 const dayDiff = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
 const MAX_DAYS = 3; // banka harcamayı genelde 0-2 gün sonra işler
+const FAR_DAYS = 45; // fiş tarihi okunamadıysa/yanlışsa: aynı kuruşlu tutar ya da benzer isimle daha geniş arama
+
+/** Bir harf farkı (eksik/fazla/değişik) olan uzun kelimeler aynı sayılır: "naglihan" ~ "nagihan" */
+function nearWord(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
 
 /** İki işyeri adının benzerliği 0..1 (ortak anlamlı kelime oranı; zincir adı aynıysa 1) */
 export function nameSimilarity(a, b) {
@@ -185,7 +199,7 @@ export function nameSimilarity(a, b) {
   const wa = new Set(ctx.fb.merchantWords(a)), wb = new Set(ctx.fb.merchantWords(b));
   if (!wa.size || !wb.size) return 0;
   let common = 0;
-  wa.forEach((w) => { if (wb.has(w) || [...wb].some((x) => x.length >= 4 && (x.startsWith(w) || w.startsWith(x)))) common++; });
+  wa.forEach((w) => { if (wb.has(w) || [...wb].some((x) => (x.length >= 4 && (x.startsWith(w) || w.startsWith(x))) || nearWord(w, x))) common++; });
   return common / Math.min(wa.size, wb.size);
 }
 
@@ -212,12 +226,39 @@ export function findReceiptFor(row, used = new Set()) {
     .filter((c) => c.score >= 0));
 }
 
-/** Okunan fiş için daha önce içe aktarılmış (henüz fişi olmayan) banka hareketini bulur */
+/** Uzak tarihli aday: tutar kuruşuna kadar aynı ve (kuruşlu tutar ya da benzer isim) */
+function farScore(amountA, dateA, nameA, t, nameB) {
+  if (Math.abs(t.amount - amountA) >= 0.01) return -1;
+  const d = dayDiff(t.date, dateA);
+  if (d > FAR_DAYS) return -1;
+  const sim = nameSimilarity(nameA, nameB);
+  const kurus = Math.round(amountA * 100) % 100 !== 0;
+  if (sim < 0.5 && !kurus) return -1;
+  return 1 + sim - d / 100;
+}
+
+/** Okunan fiş için daha önce içe aktarılmış (henüz fişi olmayan) banka hareketini bulur.
+ *  Yakın tarihte yoksa, fiş tarihi okunamamış/yanlış olabilir: 45 güne kadar aynı tutarlı kayda bakar (far: true). */
 export function findBankFor(rec) {
-  return pick(ctx.state.allTx
-    .filter((t) => (t.type === "expense" || (t.type === WORK && t.dir === "out")) && !t.planned && t.source === "import" && t.match !== "both" && !t.items?.length)
-    .map((t) => ({ t, score: score(rec.total, rec.date, rec.store, t, t.bankNote || t.note) }))
-    .filter((c) => c.score >= 0));
+  const pool = ctx.state.allTx
+    .filter((t) => (t.type === "expense" || (t.type === WORK && t.dir === "out")) && !t.planned && t.source === "import" && t.match !== "both" && !t.items?.length && t.id !== rec.id);
+  const near = pick(pool.map((t) => ({ t, score: score(rec.total, rec.date, rec.store, t, t.bankNote || t.note) })).filter((c) => c.score >= 0));
+  if (near) return near;
+  const far = pick(pool.map((t) => ({ t, score: farScore(rec.total, rec.date, rec.store, t, t.bankNote || t.note) })).filter((c) => c.score >= 0));
+  return far && { ...far, far: true };
+}
+/** Kaydedilmiş, bankayla eşleşmemiş bir fiş kaydının bankadaki karşılığı (aynı harcamanın iki kez sayılması) */
+export function bankTwinOf(t) {
+  if (t.planned || t.match === "both" || !(t.type === "expense" || (t.type === WORK && t.dir === "out"))) return null;
+  if (t.source === "receipt") return findBankFor({ id: t.id, total: t.amount, date: t.receiptDate || t.date, store: t.store || t.note });
+  // Elle girilen harcama + aynı harcamanın ekstreden gelen kaydı: yalnızca yakın tarih ve (benzer isim ya da aynı ana kategori)
+  if (t.source === "manual" && !t.items?.length) {
+    const m = findBankFor({ id: t.id, total: t.amount, date: t.date, store: t.note || "" });
+    if (!m || m.far) return null;
+    const sim = nameSimilarity(t.note || "", m.tx.bankNote || m.tx.note || "");
+    return sim >= 0.5 || rootId(t.categoryId) === rootId(m.tx.categoryId) ? m : null;
+  }
+  return null;
 }
 
 // ---------- Öğrenme ----------

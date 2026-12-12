@@ -447,7 +447,9 @@ export function setup(c) {
     try {
       const expCats = c.state.categories.filter((x) => x.type === "expense");
       receipt = await c.fb.scanReceipt(file, expCats.map((x) => x.name));
-      receipt.date = parseDate(receipt.date) || c.helpers.todayStr();
+      const read = parseDate(receipt.date);
+      receipt.dateMissing = !read;
+      receipt.date = read || c.helpers.todayStr();
       const items = (receipt.items || []).slice(0, 200);
       const sum = items.reduce((a, i) => a + (Number(i.total) || 0), 0);
       receipt.total = Math.round((Number(receipt.total) || sum) * 100) / 100;
@@ -481,11 +483,11 @@ export function setup(c) {
     $("#receipt-result").innerHTML = `
       <div class="rates">
         <label class="field"><span>Mağaza</span><input id="r-store" value="${esc(receipt.store || "")}" maxlength="100" /></label>
-        <label class="field"><span>Tarih</span><input id="r-date" type="date" value="${esc(receipt.date)}" /></label>
+        <label class="field"><span>Tarih${receipt.dateMissing ? ' <small class="warn-text">okunamadı, kontrol et</small>' : ""}</span><input id="r-date" type="date" value="${esc(receipt.date)}" /></label>
         <label class="field"><span>Toplam ₺</span><input id="r-total" inputmode="decimal" value="${String(receipt.total).replace(".", ",")}" /></label>
       </div>
       ${m ? `<p class="small"><label><input type="checkbox" id="r-match" ${receipt.useBank ? "checked" : ""} /> 🏦 Banka kaydıyla eşleştir: <b>${esc(m.tx.note || "")}</b> · ${esc(m.tx.date)} · ${num(m.tx.amount)} ₺</label>
-        ${m.ambiguous ? '<span class="tag warn">birden çok aday</span>' : ""}<br><small class="muted">Eşleşince tek harcama olarak sayılır, fiş bankayı teyit eder.</small></p>`
+        ${m.ambiguous ? '<span class="tag warn">birden çok aday</span>' : ""}${m.far ? `<br><small class="warn-text">Tarihler farklı (fiş ${esc(receipt.date)}, banka ${esc(m.tx.date)}) ama tutar kuruşuna kadar aynı. Aynı harcamaysa işaretli bırak; kayıt bankanın tarihinde kalır.</small>` : ""}<br><small class="muted">Eşleşince tek harcama olarak sayılır, fiş bankayı teyit eder.</small></p>`
         : `<p class="muted small">Bu fişe uyan banka hareketi henüz yok. Ekstre yüklenince otomatik eşleşir.</p>`}
       <p class="small"><label><input type="checkbox" id="r-work" ${receipt.work ? "checked" : ""} /> 💼 İş harcaması (iş avansından, hiçbir hesaba katılmaz)</label></p>
       ${Math.abs(receipt.sum - receipt.total) > 1 && receipt.sum > 0 ? `<p class="error">Kalemlerin toplamı (${num(receipt.sum)}) fiş toplamıyla tutmuyor; kategori payları fiş toplamına oranlanır.</p>` : ""}
@@ -530,7 +532,7 @@ export function setup(c) {
     if (e.target.id === "r-match") receipt.useBank = e.target.checked;
     if (e.target.id === "r-work") receipt.work = e.target.checked;
     if (e.target.id === "r-total") renderSplit();
-    if (e.target.id === "r-date") { receipt.date = e.target.value; receipt.useBank = undefined; renderReceipt(); }
+    if (e.target.id === "r-date") { receipt.date = e.target.value; receipt.dateMissing = false; receipt.useBank = undefined; renderReceipt(); }
   });
 
   c.helpers.$$(".receipt-input").forEach((inp) => inp.addEventListener("change", onReceiptFile));
@@ -572,7 +574,9 @@ export function setup(c) {
         toast("Fiş banka kaydıyla eşleşti");
       } else {
         const data = { type: "expense", amount: total, currency: "TRY", categoryId: mainCat, date,
-          note: store ? `${store} fişi` : "Fiş", store: chain, items, member: "", planned: false, source: "receipt", match: "receipt" };
+          note: store ? `${store} fişi` : "Fiş", store: chain, items, member: "", planned: false, source: "receipt", match: "receipt",
+          // Önerilen banka eşleşmesini kullanıcı bilerek kaldırdıysa otomatik birleştirilmez
+          ...(receipt.bank && !receipt.useBank ? { noMerge: true } : {}) };
         if (splits) data.splits = splits;
         await c.fb.addTransaction(uid, data);
         toast("Fiş kaydedildi");

@@ -248,6 +248,7 @@ fb.watchAuth(async (user) => {
     migrateSubs();
     migrateGroups();
     migrateMatchDates();
+    autoMergeTwins();
     cat.bootstrapRules();
     render();
   }));
@@ -957,6 +958,71 @@ $("#tx-list").addEventListener("toggle", (e) => {
 }, true);
 $("#tx-view").addEventListener("change", renderTxList);
 
+// ---------- Fiş kaydı ↔ bankadaki aynı harcama ----------
+function receiptTwinInfo(tx) {
+  const m = cat.bankTwinOf(tx);
+  if (!m) return `<p class="small muted">Yalnızca fiş var; ekstre yüklenince bankayla eşleşir. Eşleşmezse nakit harcamadır.</p>`;
+  return `<p class="small warn-box">🏦🧾 Bankada aynı tutarda bir kayıt var: <b>${esc(m.tx.bankNote || m.tx.note || "")}</b> · ${esc(fmtDate(m.tx.date))} · ${esc(money(m.tx.amount, m.tx.currency || "TRY"))}.
+    Aynı harcamaysa birleştir, tek harcama sayılsın.${m.ambiguous ? " (Birden çok aday var, kontrol et.)" : ""}
+    <br><button class="btn small btn-primary" type="button" data-merge="${esc(tx.id)}" data-into="${esc(m.tx.id)}">Birleştir</button></p>`;
+}
+/** Fiş kaydını bankadaki karşılığına taşır (ürünler, mağaza, kategori dağılımı), fiş kaydını siler. Tarih bankanınki kalır. */
+async function mergeReceipt(rid, bid, quiet = false) {
+  const r = state.allTx.find((t) => t.id === rid), b = state.allTx.find((t) => t.id === bid);
+  if (!r || !b) return;
+  const uid = state.user.uid;
+  if (r.source === "manual") {
+    // Elle girilen kayıt: kullanıcının seçtiği kategori, kişi ve açıklama banka kaydına geçer
+    await fb.updateTransaction(uid, b.id, { categoryId: state.categories.some((c) => c.id === r.categoryId) ? r.categoryId : b.categoryId, ...(r.note ? { store: r.note } : {}), ...(r.member && !b.member ? { member: r.member } : {}),
+      ...(r.recurringId ? { recurringId: r.recurringId, occurrence: r.occurrence } : {}) });
+    await fb.deleteTransaction(uid, r.id);
+    if (!quiet) toast(`Birleştirildi: elle girdiğin kayıt ${fmtDate(b.date)} tarihli banka kaydıyla tek harcama oldu`);
+    return;
+  }
+  const upd = { store: r.store || r.note || "", items: r.items || [], match: "both", bankNote: b.bankNote || b.note || "", bankDate: b.date, receiptDate: r.receiptDate || r.date,
+    // Fiş ürünleri birden çok kategoriye bölünmüşse o dağılım; tek kategoriyse bankadaki (öğrenilmiş) kategori korunur
+    ...(r.type === cat.WORK ? { type: cat.WORK, dir: "out", categoryId: cat.WORK, splits: fb.removeField() }
+      : r.splits?.length ? { categoryId: r.categoryId, splits: r.splits }
+      : { categoryId: b.type === "expense" && !/diğer/i.test(catById(b.categoryId).name) ? b.categoryId : r.categoryId, splits: fb.removeField() }),
+    ...(r.member && !b.member ? { member: r.member } : {}) };
+  await fb.updateTransaction(uid, b.id, upd);
+  await fb.deleteTransaction(uid, r.id);
+  if (quiet) return;
+  toast(`Birleştirildi: ${fmtDate(b.date)} tarihli banka kaydı artık fişin ürünlerini taşıyor, tek harcama sayılıyor`);
+}
+/** Farklı yollardan gelen aynı harcama (fiş + banka) kendiliğinden birleştirilir.
+ *  Kullanıcının bilerek ayrı tuttuğu (noMerge) ya da "sorun yok" dediği fişlere dokunulmaz; belirsiz adaylar gözden geçir'e düşer. */
+let autoMergeBusy = false;
+async function autoMergeTwins() {
+  if (autoMergeBusy || !state.user || !state.txLoaded) return;
+  const used = new Set();
+  const pairs = [];
+  for (const t of state.allTx) {
+    if (t.noMerge || t.reviewed) continue;
+    const m = cat.bankTwinOf(t);
+    if (!m || m.ambiguous || used.has(m.tx.id)) continue;
+    used.add(m.tx.id);
+    pairs.push([t, m.tx]);
+  }
+  if (!pairs.length) return;
+  autoMergeBusy = true;
+  try {
+    for (const [r, b] of pairs) await mergeReceipt(r.id, b.id, true);
+    toast(pairs.length === 1
+      ? `Aynı harcama iki yerden gelmişti (${pairs[0][0].source === "manual" ? "elle + banka" : "fiş + banka"}: ${txName(pairs[0][1]) || pairs[0][1].bankNote || ""} ${money(pairs[0][1].amount, pairs[0][1].currency || "TRY")}); birleştirdim, tek harcama sayılıyor`
+      : `${pairs.length} harcama iki ayrı yoldan (fiş/elle + banka) gelmişti; birleştirdim, her biri tek harcama sayılıyor`);
+  } catch (e) { console.error(e); } finally { autoMergeBusy = false; }
+}
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-merge]");
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    await mergeReceipt(btn.dataset.merge, btn.dataset.into);
+    if (btn.closest("dialog")?.open) btn.closest("dialog").close();
+  } catch (err) { toast("Hata: " + (err.code || err.message)); btn.disabled = false; }
+});
+
 // ---------- "Bu ay ne oldu?" ----------
 function renderStory() {
   const d = ins.summary();
@@ -1015,6 +1081,7 @@ function renderReview() {
         <button class="btn small" type="button" data-rv-ok="${esc(t.id)}" title="Sorun yok">✓</button>
         ${r.kind === "loanincome" ? "" : `<button class="btn small" type="button" data-rv-open="${esc(t.id)}">${r.kind === "uncat" ? "Kategori seç" : r.kind === "loanplan" ? "Planı gir" : "Aç"}</button>`}
         ${r.kind === "loanincome" ? `<button class="btn small" type="button" data-rv-loan="${esc(t.id)}">🏦 Krediye çevir</button>` : ""}
+        ${r.kind === "twin" ? (() => { const m = cat.bankTwinOf(t); return m ? `<button class="btn small btn-primary" type="button" data-merge="${esc(t.id)}" data-into="${esc(m.tx.id)}">Birleştir</button>` : ""; })() : ""}
         ${r.kind === "dup" ? `<button class="btn small btn-danger" type="button" data-rv-del="${esc(t.id)}">Sil</button>` : ""}
       </div></li>`;
   }).join("");
@@ -1463,7 +1530,7 @@ function openTx(tx = null, opts = {}) {
   const items = tx?.items || [];
   const splitInfo = tx?.splits?.length ? `<p class="small"><b>Kategorilere dağılım:</b> ${tx.splits.map((p) => { const k = catById(p.categoryId); return `${esc(k.icon || "")} ${esc(k.name)} ${esc(money(p.amount, tx.currency || "TRY"))}`; }).join(" · ")}<br><small class="muted">Kategoriyi değiştirirsen tamamı seçtiğin kategoriye geçer.</small></p>` : "";
   const matchInfo = tx?.match === "both" ? `<p class="small">🏦🧾 Banka ve fiş eşleşti${tx.bankNote ? `: ${esc(tx.bankNote)}` : ""}${tx.bankDate ? ` · ${esc(fmtDate(tx.bankDate))}` : ""}${tx.receiptDate && tx.receiptDate !== tx.date ? ` · fiş tarihi ${esc(fmtDate(tx.receiptDate))}` : ""}</p>`
-    : tx?.source === "receipt" ? `<p class="small muted">Yalnızca fiş var; ekstre yüklenince bankayla eşleşir. Eşleşmezse nakit harcamadır.</p>`
+    : tx?.source === "receipt" || (tx?.source === "manual" && cat.bankTwinOf(tx)) ? receiptTwinInfo(tx)
     : tx?.source === "import" ? `<p class="small muted">🏦 ${esc(tx.account || "Ekstre")}${tx.bankNote ? ` · ${esc(tx.bankNote)}` : ""}</p>` : "";
   // Transferin diğer hesaptaki karşılığı
   const twin = tx?.type === "transfer" && state.allTx.find((o) => o.id !== tx.id && o.type === "transfer" && Math.abs(o.amount - tx.amount) < 0.01

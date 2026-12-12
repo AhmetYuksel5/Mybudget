@@ -136,7 +136,7 @@ export function summary() {
 const LABEL = {
   loanincome: "Kredi gelir sayılmış olabilir", loanplan: "Kredinin ödeme planı girilmedi",
   uncat: "Kategorisi belli değil", large: "Olağandışı büyük harcama", dup: "Olası çift çekim",
-  subnew: "Yeni düzenli ödeme olabilir", subup: "Düzenli ödemenin tutarı arttı",
+  subnew: "Yeni düzenli ödeme olabilir", twin: "Aynı harcama iki kez sayılmış olabilir", subup: "Düzenli ödemenin tutarı arttı",
 };
 /** Dönemde gözden geçirilmesi gereken kayıtlar: [{kind, tx, text}] (onaylananlar hariç) */
 export function reviewQueue(month = ctx.state.month) {
@@ -160,6 +160,12 @@ export function reviewQueue(month = ctx.state.month) {
     for (let i = 1; i < g.length; i++)
       if (dayNum(g[i].date) - dayNum(g[i - 1].date) <= 1 && !g[i].inst) push("dup", g[i], `${g[i - 1].date} tarihinde de aynı tutar var`);
   }
+
+  // Fiş kaydı bankadaki aynı harcamayla eşleşmemiş: iki kez sayılıyor
+  list.forEach((t) => {
+    const m = ctx.cat.bankTwinOf(t);
+    if (m && !m.ambiguous) push("twin", t, `Bankada aynı tutar: ${m.tx.bankNote || m.tx.note || ""} · ${m.tx.date}. Birleştirilirse tek harcama sayılır.`);
+  });
 
   // Olağandışı büyük: kategorideki son 6 dönemin tipik tutarının 3 katı
   const hist = state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= periodRange(shift(month, -5)).start && t.date <= r.end);

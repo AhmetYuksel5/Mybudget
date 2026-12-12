@@ -248,3 +248,8 @@ test("ana kategori seçilince işyerine göre alt kategoriye iner, toplamlar üs
   assert.deepEqual(cat.orderedCats("expense").map((c) => c.id).slice(0, 5), ["market", "temiz", "ulasim", "yeme", "yk"]);
   state.categories = saved;
 });
+
+test("fiş tarihi farklı olsa da kuruşlu aynı tutar ve benzer isim bankayla eşleşir", async () => {
+  const { nameSimilarity } = await import("../public/js/categorize.js");
+  assert.ok(nameSimilarity("Nagihan Eczanesi", "Naglihan Akbaş") >= 0.5, "bir harf farkı aynı kelime sayılır");
+});

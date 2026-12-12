@@ -339,3 +339,8 @@ dialog input[type=file] { margin: .5rem 0; }
 .tx-sub details[open] > summary .chev { transform: rotate(90deg); }
 .tx-group details[open] > summary .chev { transform: rotate(90deg); }
 .tx-sub.drop-target, .tx-group.drop-target { outline-offset: -4px; }
+
+/* Fiş ↔ banka birleştirme uyarısı */
+.warn-box { background: #fef3c7; color: #78350f; border-radius: 10px; padding: .6rem .75rem; line-height: 1.45; }
+.warn-box .btn { margin-top: .4rem; }
+.warn-text { color: #b45309; font-weight: 500; }
