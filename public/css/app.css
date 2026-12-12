@@ -304,3 +304,14 @@ dialog input[type=file] { margin: .5rem 0; }
 .tx-group .chev { display: inline-block; color: var(--muted); transition: transform .15s; }
 .tx-group details[open] .chev { transform: rotate(90deg); }
 .tx-group .tx-list { padding-left: 1rem; border-left: 2px solid var(--border); margin: 0 0 .5rem .9rem; }
+
+/* Sürükle-bırak gruplama */
+#tx-list [data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.is-dragging, .is-dragging * { cursor: grabbing !important; }
+.dragging { opacity: .4; }
+.drop-target { outline: 2px dashed var(--primary); outline-offset: -2px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; background: var(--primary); color: var(--primary-ink);
+  padding: .4rem .7rem; border-radius: 10px; font-weight: 600; font-size: .9rem; box-shadow: 0 6px 20px #0004; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-out { position: sticky; top: 0; z-index: 5; text-align: center; padding: .9rem; margin-bottom: .5rem; border: 2px dashed var(--expense); border-radius: 12px; background: var(--surface); color: var(--expense); font-weight: 600; }
+.group-out.drop-target { background: color-mix(in srgb, var(--expense) 15%, var(--surface)); outline: none; }
+.group-tools { display: flex; gap: .5rem; justify-content: flex-end; padding: .3rem 0; list-style: none; }

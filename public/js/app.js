@@ -1,6 +1,7 @@
 // My Budget — ana uygulama mantığı
 import * as cat from "./categorize.js";
 import * as ins from "./insights.js";
+import * as G from "./groups.js";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -580,20 +581,152 @@ function renderTxList() {
   if (!list.length) return ($("#tx-list").innerHTML = emptyLi("Kayıt bulunamadı."));
   if (q || $("#tx-view").value === "flat") return ($("#tx-list").innerHTML = list.map(txItem).join(""));
   // Gruplu görünüm: aynı işyerinin işlemleri tek satırda toplanır, dokununca açılır
-  $("#tx-list").innerHTML = ins.groupTx(list).map((g) => {
-    if (g.list.length === 1) return txItem(g.list[0]);
-    const c = g.small ? { icon: "🪙", color: "#94a3b8" } : catById(g.list[0].categoryId);
+  const drag = (t, gid) => {
+    const m = ins.merchantOf(t);
+    if (t.planned || t.type === "transfer" || t.type === "work" || m.key.startsWith("cat:")) return txItem(t);
+    return txItem(t).replace('<li class="tx"', `<li class="tx" data-drag="tx" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}"${gid ? ` data-in-group="${esc(gid)}"` : ""}`)
+      .replace("</strong>", t._auto ? '<span class="tag">otomatik</span></strong>' : "</strong>");
+  };
+  const groups = ins.groupTx(list);
+  $("#group-hint").hidden = !!(state.profile.txGroups || []).length || groups.length < 3;
+  $("#tx-list").innerHTML = groups.map((g) => {
+    if (g.list.length === 1 && !g.gid) return drag(g.list[0]);
+    const c = g.gid ? { icon: "📁", color: "#6366f1" } : g.small ? { icon: "🪙", color: "#94a3b8" } : catById(g.list[0].categoryId);
+    const dragAttr = g.gid ? ` data-drag="g" data-gid="${esc(g.gid)}"` : g.mkey ? ` data-drag="m" data-mkey="${esc(g.mkey)}" data-mname="${esc(g.name)}"` : "";
     const note = g.type === "transfer" ? " · harcama sayılmaz" : g.type === "work" ? " · hesaba katılmaz" : "";
     const sign = g.type === "income" ? "+" : g.type === "expense" ? "−" : "";
     const planned = g.list.every((t) => t.planned);
-    return `<li class="tx-group"><details data-group="${esc(g.key)}" ${openGroups.has(g.key) ? "open" : ""}>
+    const tools = g.gid ? `<li class="group-tools"><button class="link small" type="button" data-g-rename="${esc(g.gid)}">✎ Adını değiştir</button>
+        <button class="link small" type="button" data-g-delete="${esc(g.gid)}">Grubu dağıt</button></li>` : "";
+    return `<li class="tx-group"${dragAttr}><details data-group="${esc(g.key)}" ${openGroups.has(g.key) ? "open" : ""}>
       <summary><span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
         <span class="tx-main"><strong>${esc(g.name)}</strong><small>${g.list.length} işlem${g.small ? " · her biri küçük tutarlı" : ""}${planned ? " · planlı" : ""}${note} · son ${esc(fmtDate(g.list[0].date))}</small></span>
         <span class="tx-amt ${g.type === "work" ? "work" : g.type}">${g.type === "transfer" ? "↔" : sign + esc(money(g.total))}</span><span class="chev" aria-hidden="true">▸</span></summary>
-      <ul class="tx-list">${g.list.map(txItem).join("")}</ul></details></li>`;
+      <ul class="tx-list">${g.list.map((t) => drag(t, g.gid)).join("")}${tools}</ul></details></li>`;
   }).join("");
 }
 const openGroups = new Set();
+
+// ---------- Sürükle-bırak ile gruplama ----------
+// Bir satıra basılı tut (fareyle sürükle), başka bir satırın üstüne bırak: ikisi aynı grupta toplanır.
+// Gruptan çıkarmak için üstte beliren "Gruptan çıkar" alanına bırak.
+const dnd = { pending: null, active: null, ghost: null, target: null, scroll: 0, justDropped: 0 };
+const txListEl = $("#tx-list");
+const outZone = $("#group-out");
+function dndStart(row, x, y) {
+  dnd.active = row;
+  row.classList.add("dragging");
+  const g = document.createElement("div");
+  g.className = "drag-ghost";
+  g.textContent = row.dataset.gid ? (row.querySelector("strong")?.textContent || "Grup") : row.dataset.mname || "";
+  document.body.append(g);
+  dnd.ghost = g;
+  outZone.hidden = !row.dataset.inGroup;
+  document.body.classList.add("is-dragging");
+  navigator.vibrate?.(20);
+  dndMove(x, y);
+}
+function dndMove(x, y) {
+  dnd.ghost.style.transform = `translate(${x + 12}px, ${y - 20}px)`;
+  const el = document.elementFromPoint(x, y);
+  let t = el?.closest("#group-out") || el?.closest("#tx-list [data-drag]");
+  if (t && t !== outZone && (t === dnd.active || dnd.active.contains(t) || t.contains(dnd.active) && !dnd.active.dataset.inGroup)) t = null;
+  if (t !== dnd.target) { dnd.target?.classList.remove("drop-target"); t?.classList.add("drop-target"); dnd.target = t; }
+  dnd.scroll = y < 90 ? -12 : y > innerHeight - 140 ? 12 : 0;
+}
+setInterval(() => { if (dnd.active && dnd.scroll) scrollBy(0, dnd.scroll); }, 30);
+async function dndEnd(cancel) {
+  clearTimeout(dnd.pending?.timer);
+  dnd.pending = null;
+  const src = dnd.active, target = cancel ? null : dnd.target;
+  if (!src) return;
+  dnd.active = null;
+  src.classList.remove("dragging");
+  dnd.target?.classList.remove("drop-target");
+  dnd.target = null;
+  dnd.ghost?.remove();
+  outZone.hidden = true;
+  document.body.classList.remove("is-dragging");
+  dnd.justDropped = Date.now();
+  if (target) await applyDrop(src, target);
+}
+async function applyDrop(src, target) {
+  const groups = state.profile.txGroups || [];
+  let res, msg;
+  if (target === outZone) {
+    const gid = src.dataset.inGroup;
+    const g = groups.find((x) => x.id === gid);
+    res = { groups: G.removeKey(groups, gid, src.dataset.mkey) };
+    msg = `${src.dataset.mname} “${g?.name || "grup"}” grubundan çıkarıldı; benzerleri de artık oraya otomatik girmez`;
+  } else {
+    const srcGid = src.dataset.gid || null;
+    const tGid = target.dataset.gid || target.dataset.inGroup || null;
+    const before = tGid ? ins.autoMembers(groups, tGid) : new Map();
+    res = G.drop(groups, { srcKeys: src.dataset.mkey ? [src.dataset.mkey] : [], srcGroupId: srcGid, targetGroupId: tGid,
+      targetKey: tGid ? null : target.dataset.mkey, targetName: target.dataset.mname, srcNames: [src.dataset.mname] }, ins.samplesOf);
+    if (!res) return;
+    const after = ins.autoMembers(res.groups, res.group.id);
+    const added = [...after].filter(([k]) => !before.has(k) && !res.group.keys.includes(k)).map(([, n]) => n);
+    const why = G.explain(res.group);
+    msg = (why ? `${why} 👍` : `“${res.group.name}” grubunda toplandı.`)
+      + (added.length ? ` Benzer ${added.length} yer daha bu gruba eklendi: ${added.slice(0, 3).join(", ")}${added.length > 3 ? "…" : ""}` : "");
+    ["expense", "income"].forEach((ty) => openGroups.add(`${ty}|g:${res.group.id}`)); // yeni grup açık görünsün
+  }
+  state.profile.txGroups = res.groups;
+  renderTxList();
+  toast(msg);
+  try { await fb.saveProfile(state.user.uid, { txGroups: res.groups }); }
+  catch (e) { toast("Grup kaydedilemedi: " + (e.code || e.message)); }
+}
+// Dokunmatik: 0,4 sn basılı tutunca sürükleme başlar; önce kaydırılırsa normal kaydırma olur
+txListEl.addEventListener("touchstart", (e) => {
+  const row = e.target.closest("[data-drag]");
+  if (!row || e.touches.length > 1 || e.target.closest("button")) return;
+  const { clientX: x, clientY: y } = e.touches[0];
+  dnd.pending = { row, x, y, timer: setTimeout(() => { if (dnd.pending?.row === row) dndStart(row, dnd.pending.x, dnd.pending.y); }, 400) };
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  const { clientX: x, clientY: y } = e.touches[0];
+  if (dnd.active) { e.preventDefault(); dndMove(x, y); return; }
+  if (dnd.pending && Math.hypot(x - dnd.pending.x, y - dnd.pending.y) > 10) { clearTimeout(dnd.pending.timer); dnd.pending = null; }
+}, { passive: false });
+document.addEventListener("touchend", () => dndEnd(false));
+document.addEventListener("touchcancel", () => dndEnd(true));
+txListEl.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-drag]")) e.preventDefault(); });
+// Fare: basılıyken 6 pikselden fazla hareket edince sürükleme başlar
+txListEl.addEventListener("mousedown", (e) => {
+  const row = e.target.closest("[data-drag]");
+  if (!row || e.button !== 0 || e.target.closest("button")) return;
+  dnd.pending = { row, x: e.clientX, y: e.clientY, mouse: true };
+});
+document.addEventListener("mousemove", (e) => {
+  if (dnd.active) return dndMove(e.clientX, e.clientY);
+  if (dnd.pending?.mouse && Math.hypot(e.clientX - dnd.pending.x, e.clientY - dnd.pending.y) > 6) { e.preventDefault(); dndStart(dnd.pending.row, e.clientX, e.clientY); }
+});
+document.addEventListener("mouseup", () => dndEnd(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") dndEnd(true); });
+// Bırakmanın ardından gelen tıklama kaydı açmasın / grubu açıp kapatmasın
+document.addEventListener("click", (e) => {
+  if (Date.now() - dnd.justDropped < 400) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+txListEl.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-g-rename], button[data-g-delete]");
+  if (!b) return;
+  const groups = state.profile.txGroups || [];
+  let next;
+  if (b.dataset.gRename) {
+    const g = groups.find((x) => x.id === b.dataset.gRename);
+    const name = prompt("Grubun adı", g?.name || "")?.trim();
+    if (!name || !g) return;
+    next = groups.map((x) => (x === g ? { ...x, name: name.slice(0, 40), autoName: false } : x));
+  } else {
+    if (!confirm("Grup dağıtılsın mı? Kayıtlar silinmez, yalnızca gruplama kalkar.")) return;
+    next = groups.filter((x) => x.id !== b.dataset.gDelete);
+  }
+  state.profile.txGroups = next;
+  renderTxList();
+  await fb.saveProfile(state.user.uid, { txGroups: next });
+});
 $("#tx-list").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.group;
   if (k) e.target.open ? openGroups.add(k) : openGroups.delete(k);

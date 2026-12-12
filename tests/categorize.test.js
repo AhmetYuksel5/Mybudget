@@ -203,3 +203,22 @@ test("taksitli satırın kalan taksitleri her ay aynı gün planlanır, kayıtl�
   assert.equal(next[0].plan?.planned?.id, "p3");
   state.allTx = [];
 });
+
+test("iki farklı eczane gruplanınca diğer eczaneler de o gruba girer", async () => {
+  const G = await import("../public/js/groups.js");
+  const samples = { "deniz eczanesi": "DENIZ ECZANESI KADIKOY", yildiz: "YILDIZ ECZ. ATASEHIR" };
+  const r = G.drop([], { srcKeys: ["yildiz"], targetKey: "deniz eczanesi", targetName: "Deniz Eczanesi", srcNames: ["Yildiz"] }, (ks) => ks.map((k) => samples[k]));
+  assert.equal(r.group.sector, "eczane");
+  assert.equal(r.group.name, "Eczaneler");
+  assert.match(G.explain(r.group), /eczaneleri/);
+  assert.equal(G.groupFor("SIFA ECZANESI BEYOGLU", r.groups).auto, true);
+  assert.equal(G.groupFor("MIGROS KADIKOY", r.groups), null);
+  // Kullanıcı bir eczaneyi gruptan çıkarırsa o bir daha otomatik eklenmez
+  const g2 = G.removeKey(r.groups, r.group.id, "sifa eczanesi");
+  assert.equal(G.groupFor("SIFA ECZANESI BEYOGLU", g2), null);
+  assert.equal(G.groupFor("HAYAT ECZANESI", g2).auto, true);
+  // Ortak sektörü olmayan iki yer yalnızca kendileri gruplanır
+  const r2 = G.drop([], { srcKeys: ["netflix"], targetKey: "migros", targetName: "Migros", srcNames: ["Netflix"] }, (ks) => ks.map((k) => k.toUpperCase()));
+  assert.equal(r2.group.sector, null);
+  assert.equal(G.groupFor("BIM ATASEHIR", r2.groups), null);
+});

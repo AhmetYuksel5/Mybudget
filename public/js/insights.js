@@ -1,7 +1,24 @@
 // "Bu ay ne oldu?" özeti, Bakılacaklar kutusu ve gruplu işlem listesi.
 // Her şey cihazda, şifresi çözülmüş kayıtlardan hesaplanır; yapay zeka kullanılmaz.
+import * as G from "./groups.js";
 let ctx;
 export function init(c) { ctx = c; }
+/** İşyerini tanıtan metin (gruplama ve öğrenme için) */
+export const textOf = (t) => t.store || t.bankNote || t.note || "";
+/** Anahtar başına bir örnek metin (tüm kayıtlardan) */
+export function samplesOf(keys) {
+  return keys.map((k) => { const t = ctx.state.allTx.find((x) => merchantOf(x).key === k); return t ? textOf(t) : k; });
+}
+/** Bir grubun otomatik (öğrenilmiş kuralla) yakaladığı işyerleri: anahtar -> ad */
+export function autoMembers(groups, gid) {
+  const out = new Map();
+  ctx.state.allTx.forEach((t) => {
+    if (t.planned || t.type === "transfer" || t.type === "work") return;
+    const r = G.groupFor(textOf(t), groups);
+    if (r?.auto && r.group.id === gid) { const m = merchantOf(t); out.set(m.key, m.name); }
+  });
+  return out;
+}
 
 const FIXED_RE = /kira|aidat|fatura|kredi|sigorta|okul|eğitim|egitim|abonelik|internet|telefon|vergi|kreş|kres/i;
 const real = (t) => !t.planned && (t.type === "expense" || t.type === "income");
@@ -156,19 +173,28 @@ export function reviewQueue(month = ctx.state.month) {
  *  Sonuç: [{key, name, list, total, type}] (toplama göre büyükten küçüğe), tekli büyük kayıtlar list.length === 1 */
 export function groupTx(list, smallLimit = 250) {
   const groups = new Map();
+  const custom = ctx.state.profile?.txGroups || [];
   list.forEach((t) => {
-    const m = t.planned ? { key: "plan", name: "Planlananlar" } : t.type === "transfer" ? { key: "transfer", name: "Hesaplar arası transferler" }
-      : t.type === "work" ? { key: "work", name: "İş avansı / harcamaları" } : merchantOf(t);
+    let m, gid = null;
+    if (t.planned) m = { key: "plan", name: "Planlananlar" };
+    else if (t.type === "transfer") m = { key: "transfer", name: "Hesaplar arası transferler" };
+    else if (t.type === "work") m = { key: "work", name: "İş avansı / harcamaları" };
+    else {
+      const r = G.groupFor(textOf(t), custom);
+      if (r) { gid = r.group.id; m = { key: "g:" + gid, name: r.group.name }; t._auto = r.auto; }
+      else { m = merchantOf(t); t._auto = false; }
+    }
     const k = `${t.type}|${m.key}`;
-    (groups.get(k) || groups.set(k, { key: k, name: m.name, type: t.type, list: [] }).get(k)).list.push(t);
+    const mk = gid || m.key.startsWith("cat:") || ["plan", "transfer", "work"].includes(m.key) ? null : m.key;
+    (groups.get(k) || groups.set(k, { key: k, name: m.name, type: t.type, list: [], gid, mkey: mk }).get(k)).list.push(t);
   });
   const out = [];
   const small = { key: "small", name: "Küçük harcamalar", type: "expense", list: [], small: true };
   for (const g of groups.values()) {
-    if (g.list.length === 1 && g.type === "expense" && !g.list[0].planned && amt(g.list[0]) < smallLimit) small.list.push(g.list[0]);
+    if (!g.gid && g.list.length === 1 && g.type === "expense" && !g.list[0].planned && amt(g.list[0]) < smallLimit) small.list.push(g.list[0]);
     else out.push(g);
   }
-  if (small.list.length === 1) out.push({ ...small, name: small.list[0].note, small: false });
+  if (small.list.length === 1) out.push({ ...small, name: small.list[0].note, small: false, mkey: merchantOf(small.list[0]).key });
   else if (small.list.length) out.push(small);
   out.forEach((g) => { g.total = sum(g.list); g.list.sort((a, b) => b.date.localeCompare(a.date)); });
   return out.sort((a, b) => (a.key === "small") - (b.key === "small") || b.total - a.total);
