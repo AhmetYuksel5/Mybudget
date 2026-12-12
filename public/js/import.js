@@ -127,7 +127,7 @@ function applyMapping() {
 }
 
 // ---------- Ortak önizleme ----------
-const TAGS = { "iş": "💼 iş · hesaba katılmaz", "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "sözlük": "tahmin", "yapay zeka": "tahmin" };
+const TAGS = { "iş": "💼 iş · hesaba katılmaz", "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "nakit": "💵 nakit çekim · gider", "sözlük": "tahmin", "yapay zeka": "tahmin" };
 
 
 /** Tüm dosyaların satırlarını birleştirir; tekrarları, transferleri, fiş ve planlı eşleşmeleri bulur */
@@ -157,6 +157,7 @@ function pickCategory(p) {
   if (p.work) return Object.assign(p, { categoryId: cat.WORK, src: "iş" });
   if (p.match && p.useMatch && p.match.type === cat.WORK) return Object.assign(p, { work: true, categoryId: cat.WORK, src: "iş" });
   if (p.transfer) return Object.assign(p, { categoryId: cat.TRANSFER, src: "transfer" });
+  if (p.cash && cat.cashCat()) return Object.assign(p, { categoryId: cat.cashCat(), src: "nakit" });
   const m = cat.merchantCategory(p.note, p.type);
   if (m.id === cat.TRANSFER) return Object.assign(p, { transfer: true, why: "öğrenildi", categoryId: cat.TRANSFER, src: "transfer" });
   if (m.src === "öğrenildi") return Object.assign(p, { categoryId: m.id, src: m.src });

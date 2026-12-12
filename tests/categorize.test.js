@@ -83,8 +83,11 @@ test("kategori değişince aynı işyerinin diğer kayıtları bulunur", () => {
   assert.deepEqual(cat.similarTx(state.allTx[0], "market").map((t) => t.id), ["b"]);
 });
 
-test("kart borcu ödemesi, nakit çekim ve hesaplar arası para transfer sayılır", () => {
-  for (const t of ["KREDI KARTI ODEMESI 5528****1234", "Kredi Kartı Borç Ödeme", "ATM NAKIT CEKIM", "ODEMENIZ ICIN TESEKKUR EDERIZ", "HESAPLAR ARASI VIRMAN"])
+test("kart borcu ödemesi ve hesaplar arası para transfer, nakit çekim gider sayılır", () => {
+  assert.equal(cat.isTransferText("ATM NAKIT CEKIM"), false);
+  assert.equal(cat.isCashText("ATM NAKIT CEKIM 1234 BEYOGLU"), true);
+  assert.equal(cat.isCashText("MIGROS"), false);
+  for (const t of ["KREDI KARTI ODEMESI 5528****1234", "Kredi Kartı Borç Ödeme", "ODEMENIZ ICIN TESEKKUR EDERIZ", "HESAPLAR ARASI VIRMAN"])
     assert.equal(cat.isTransferText(t), true, t);
   for (const t of ["MIGROS 4512 KADIKOY", "NETFLIX.COM", "SHELL OTOMATIK"]) assert.equal(cat.isTransferText(t), false, t);
   state.merchantRules = { "ahmet yuksel": { categoryId: "transfer", count: 2 } };
@@ -131,7 +134,8 @@ test("banka hesabı + kart ekstresi birlikte yüklenince birleşir", () => {
   const by = (n) => rows.find((r) => r.note.startsWith(n));
   assert.equal(by("KREDI KARTI").transfer, true);
   assert.equal(by("ODEMENIZ").transfer, true);
-  assert.equal(by("ATM").transfer, true);
+  assert.equal(by("ATM").transfer, false); // nakit çekim: "Nakit" gideri
+  assert.equal(by("ATM").cash, true);
   assert.equal(by("FAST GIDEN").transfer, true); // karşılığı karttaki FAST GELEN
   assert.equal(by("FAST GELEN").transfer, true);
   assert.equal(by("MIGROS").match.id, "f9"); // fişle tek kayıt

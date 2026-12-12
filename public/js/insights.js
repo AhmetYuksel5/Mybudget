@@ -90,7 +90,8 @@ export function summary() {
     const left = income - expense + plannedIn - plannedOut;
     daily = { left, days, perDay: left / days, plannedOut, plannedIn, horizon, nextName: nextInc?.note || "" };
   }
-  return { month, income, expense, prevExp, top, rise, biggest, fixed, variable: expense - fixed, daily, count: exp.length };
+  const cash = sum(exp.filter((t) => ctx.helpers.catById(t.categoryId).name === "Nakit"));
+  return { cash, month, income, expense, prevExp, top, rise, biggest, fixed, variable: expense - fixed, daily, count: exp.length };
 }
 
 // ---------- Bakılacaklar ----------

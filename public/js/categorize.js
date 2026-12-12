@@ -34,9 +34,13 @@ const GROUP_CATS = {
 
 export const TRANSFER = "transfer";
 export const WORK = "work"; // iş avansı / iş harcaması: hiçbir hesaba katılmaz (dir: "in" avans, "out" harcama) // transfer işlemlerinin sabit kategori kimliği
-// Harcama ya da gelir olmayan para hareketleri: kart borcu ödemesi, kendi hesapların arası, nakit çekim, yatırım
-const TRANSFER_RE = /kredi ?kart[ıi]?(n[ıi]n)? ?(borc|borç)?[uü]? ?(ode|öde)|kart (ode|öde)m|kk ?(ode|öde)|(ode|öde)me.{0,12}(tesekkur|teşekkür)|hesaplar ?aras[ıi]|virman|kendi hesab|\batm\b|nakit (cek|çek)|para (cek|çek)|bankamatik|vadeli hesab|yat[ıi]r[ıi]m hesab|(doviz|döviz) (al|sat)|kart borcu/i;
+// Harcama ya da gelir olmayan para hareketleri: kart borcu ödemesi, kendi hesapların arası, yatırım
+const TRANSFER_RE = /kredi ?kart[ıi]?(n[ıi]n)? ?(borc|borç)?[uü]? ?(ode|öde)|kart (ode|öde)m|kk ?(ode|öde)|(ode|öde)me.{0,12}(tesekkur|teşekkür)|hesaplar ?aras[ıi]|virman|kendi hesab|vadeli hesab|yat[ıi]r[ıi]m hesab|(doviz|döviz) (al|sat)|kart borcu/i;
 export const isTransferText = (text) => TRANSFER_RE.test(String(text || "").replace(/İ/g, "I").replace(/ı/g, "i"));
+// Nakit çekim (ATM): çekilen para nakit harcanır, "Nakit" kategorisinde gider sayılır
+const CASH_RE = /\batm\b|nakit (cek|çek)|para (cek|çek)|bankamatik|nakit avans/i;
+export const isCashText = (text) => CASH_RE.test(String(text || "").replace(/İ/g, "I").replace(/ı/g, "i"));
+export const cashCat = () => catIdByName("Nakit", "expense");
 
 const catsOf = (type) => ctx.state.categories.filter((c) => c.type === type);
 const validCat = (id, type) => !!id && ctx.state.categories.some((c) => c.id === id && c.type === type);
@@ -287,7 +291,7 @@ export function classifyRows(rows) {
     const accs = imported.get(`${p.date}|${p.amount}|${p.type}`);
     // Hesap adı biliniyorsa yalnızca aynı hesaptaki aynı hareket tekrar sayılır
     p.dup = !!accs && (!p.account || accs.has("") || accs.has(p.account));
-    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false, inst: null });
+    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false, inst: null, cash: false });
   });
   // Aynı hesabın çakışan iki ekstresi (ör. Kasım ve Aralık dökümünde ortak günler): ikinci kopya alınmaz
   const seen = new Map();
@@ -303,7 +307,8 @@ export function classifyRows(rows) {
     const learned = ruleCategory(p.note, p.type) === TRANSFER;
     const pair = findTransferPair(p, p.account, rows);
     if (learned) Object.assign(p, { transfer: true, why: "öğrenildi" });
-    else if (isTransferText(p.note)) Object.assign(p, { transfer: true, why: /atm|nakit|para c|bankamatik/i.test(norm(p.note)) ? "nakit çekim" : "kart ödemesi / hesaplar arası" });
+    else if (p.type === "expense" && isCashText(p.note)) { p.cash = true; return; }
+    else if (isTransferText(p.note)) Object.assign(p, { transfer: true, why: "kart ödemesi / hesaplar arası" });
     if (pair?.tx) Object.assign(p, { transfer: true, pair: pair.tx, why: `karşılığı ${pair.tx.account || "diğer hesap"}: ${pair.tx.bankNote || pair.tx.note}` });
     else if (pair?.row) Object.assign(p, { transfer: true, pairRow: pair.row, why: `karşılığı ${pair.row.account || pair.row.file}: ${pair.row.note}` });
     if (p.transfer) return;

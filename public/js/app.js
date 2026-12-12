@@ -184,6 +184,7 @@ $("#forgot-btn").addEventListener("click", async () => {
 // ---------- Oturum ----------
 fb.watchAuth(async (user) => {
   unsub.forEach((u) => u());
+  state.profileLoaded = state.txLoaded = false;
   unsub = [];
   state.user = user;
   $("#splash").hidden = true;
@@ -212,11 +213,14 @@ fb.watchAuth(async (user) => {
   }
   unsub.push(fb.watchProfile(user.uid, (p) => {
     state.profile = { currency: "TRY", members: [], rates: {}, ...p };
+    state.profileLoaded = true;
+    migrateCash();
     fillSettings();
     subscribeMonth();
   }));
   unsub.push(fb.watchCategories(user.uid, (cats) => {
     state.categories = cats;
+    migrateCash();
     render();
   }));
   $("#an-ai-out").innerHTML = "";
@@ -228,11 +232,33 @@ fb.watchAuth(async (user) => {
   }));
   unsub.push(fb.watchAllTransactions(user.uid, (txs) => {
     state.allTx = txs;
+    state.txLoaded = true;
+    migrateCash();
     cat.bootstrapRules();
     render();
   }));
   subscribeMonth();
 });
+
+/** Nakit çekimler artık transfer değil, "Nakit" kategorisinde gider: kategori yoksa eklenir, eski ATM kayıtları bir kez çevrilir */
+let cashBusy = false;
+async function migrateCash() {
+  if (cashBusy || !state.user || !state.profileLoaded || !state.txLoaded || !state.categories.length) return;
+  if (cat.cashCat() && state.profile.cashMigrated) return;
+  cashBusy = true;
+  try {
+    const id = await createCategory("Nakit", "expense", "💵");
+    if (!state.profile.cashMigrated) {
+      const old = state.allTx.filter((t) => t.type === "transfer" && cat.isCashText(t.bankNote || t.note));
+      if (old.length) {
+        await fb.setCategoryMany(state.user.uid, old.map((t) => t.id), id, "expense");
+        new Map(old.map((t) => [fb.merchantKey(t.bankNote || t.note), t])).forEach((t, k) => k && cat.learnMerchant(t.bankNote || t.note, id));
+        toast(`${old.length} nakit çekim artık "Nakit" gideri olarak sayılıyor`);
+      }
+      await fb.saveProfile(state.user.uid, { cashMigrated: true });
+    }
+  } catch (e) { console.error(e); } finally { cashBusy = false; }
+}
 
 function subscribeMonth() {
   // Kullanıcı başka bir döneme geçmediyse bugünün dönemini göster
@@ -592,6 +618,7 @@ function renderStory() {
     if (d.rise && d.rise[1] >= Math.max(200, d.rise[2] * 0.15) && d.rise[0] !== d.top?.[0]) {
       const c = catById(d.rise[0]); lines.push(`En çok artan: ${esc(c.icon || "")} <b>${esc(c.name)}</b> (+${esc(money(d.rise[1], undefined, 0))}).`);
     }
+    if (d.cash > 0) lines.push(`💵 Nakit çektiğin: <b>${esc(money(d.cash, undefined, 0))}</b> (giderin %${Math.max(1, Math.round((d.cash / d.expense) * 100))}).`);
     if (d.biggest) lines.push(`En büyük tek harcama: <b>${esc(txName(d.biggest) || catById(d.biggest.categoryId).name)}</b> ${esc(money(d.biggest.amount, d.biggest.currency || "TRY", 0))} (${esc(fmtDate(d.biggest.date))}).`);
     let html = `<ul class="story">${lines.map((l) => `<li>${l}</li>`).join("")}</ul>`;
     if (d.expense > 0) {
