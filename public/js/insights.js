@@ -61,6 +61,33 @@ export function isFixed(t, subs) {
   return !!s && s.months >= 3;
 }
 
+const addDays = (ds, n) => new Date((dayNum(ds) + n) * 864e5).toISOString().slice(0, 10);
+/** Kayıtların başladığı ilk gün (planlananlar hariç) */
+export function dataStart() {
+  let min = "";
+  for (const t of ctx.state.allTx) if (!t.planned && t.date && (!min || t.date < min)) min = t.date;
+  return min;
+}
+/** Bir dönem karşılaştırmaya uygun mu: kayıtlar o dönemin başından beri var ve dönem gerçekten dolu.
+ *  Yeni başlayan kullanıcıda yarım ilk ayla kıyas yapılmaz. */
+export function comparable(key) {
+  const start = dataStart();
+  if (!start) return false;
+  const r = ctx.helpers.periodRange(key);
+  if (start > addDays(r.start, 3)) return false;
+  return ctx.state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= r.start && t.date <= r.end).length >= 5;
+}
+/** Önceki dönem aralığı; içinde bulunulan dönem için yalnızca aynı günler (ayın 12'siyse önceki dönemin ilk 12 günü) */
+export function prevRange(key) {
+  const r = ctx.helpers.periodRange(key), pr = ctx.helpers.periodRange(shift(key, -1));
+  const today = ctx.helpers.todayStr();
+  if (today >= r.start && today <= r.end) {
+    const end = addDays(pr.start, dayNum(today) - dayNum(r.start));
+    return { start: pr.start, end: end < pr.end ? end : pr.end, sameDays: true };
+  }
+  return { ...pr, sameDays: false };
+}
+
 /** Seçili dönemin sade özeti */
 export function summary() {
   const { state } = ctx;
@@ -70,14 +97,17 @@ export function summary() {
   const tx = state.allTx.filter((t) => real(t) && t.date >= r.start && t.date <= r.end);
   const exp = tx.filter((t) => t.type === "expense"), inc = tx.filter((t) => t.type === "income");
   const income = sum(inc), expense = sum(exp);
-  const pr = periodRange(shift(month, -1));
-  const prevExp = sum(state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= pr.start && t.date <= pr.end));
+  // Önceki dönemle kıyas: yalnızca o dönem tam doluysa ve bu dönem de başından beri kayıtlıysa
+  const canCompare = comparable(shift(month, -1));
+  const pr = prevRange(month);
+  const prevList = canCompare ? state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= pr.start && t.date <= pr.end) : [];
+  const prevExp = sum(prevList);
 
   // Kategori değişimi (bölünmüş fişler parçalarıyla)
   const byCat = (list) => { const o = {}; list.forEach((t) => ctx.helpers.txParts(t).forEach((p) => { const r = ctx.helpers.rootId(p.categoryId); o[r] = (o[r] || 0) + conv(p.amount, t.currency); })); return o; };
-  const cur = byCat(exp), prev = byCat(state.allTx.filter((t) => real(t) && t.type === "expense" && t.date >= pr.start && t.date <= pr.end));
+  const cur = byCat(exp), prev = byCat(prevList);
   const top = Object.entries(cur).sort((a, b) => b[1] - a[1])[0];
-  const rise = Object.entries(cur).map(([id, v]) => [id, v - (prev[id] || 0), prev[id] || 0]).filter((x) => x[2] > 0).sort((a, b) => b[1] - a[1])[0];
+  const rise = canCompare && Object.entries(cur).map(([id, v]) => [id, v - (prev[id] || 0), prev[id] || 0]).filter((x) => x[2] > 0).sort((a, b) => b[1] - a[1])[0];
   const biggest = [...exp].sort((a, b) => amt(b) - amt(a))[0];
 
   const subs = subscriptions(month);
@@ -99,7 +129,7 @@ export function summary() {
   const loanIn = sum(state.allTx.filter((t) => !t.planned && t.type === "loan" && t.date >= r.start && t.date <= r.end));
   // Kredi parası "harcanabilir" sayılmaz: günlük tutar yalnızca gelirden hesaplanır
   const cash = sum(exp.filter((t) => ctx.helpers.catById(t.categoryId).name === "Nakit"));
-  return { loanIn, cash, month, income, expense, prevExp, top, rise, biggest, fixed, variable: expense - fixed, daily, count: exp.length };
+  return { loanIn, cash, month, income, expense, prevExp, canCompare, sameDays: pr.sameDays, top, rise, biggest, fixed, variable: expense - fixed, daily, count: exp.length };
 }
 
 // ---------- Bakılacaklar ----------
@@ -147,8 +177,8 @@ export function reviewQueue(month = ctx.state.month) {
     if (!s.cur) continue;
     const last = list.filter((t) => t.type === "expense" && merchantOf(t).key === s.key).sort((a, b) => b.date.localeCompare(a.date))[0];
     if (!last || last.recurringId) continue;
-    if (s.months === 2 && s.periods[0] === shift(month, -1)) push("subnew", last, `${s.name}: son 2 dönemdir ~${money(s.avg, undefined, 0)}`);
-    else if (s.prevAvg && s.cur > s.prevAvg * 1.08 && s.cur - s.prevAvg >= 10) push("subup", last, `${money(s.prevAvg, undefined, 0)} → ${money(s.cur, undefined, 0)}`);
+    if (s.months === 2 && s.periods[0] === shift(month, -1) && comparable(shift(month, -2)) && comparable(shift(month, -3))) push("subnew", last, `${s.name}: son 2 dönemdir ~${money(s.avg, undefined, 0)}`);
+    else if (s.prevAvg && comparable(shift(month, -1)) && s.cur > s.prevAvg * 1.08 && s.cur - s.prevAvg >= 10) push("subup", last, `${money(s.prevAvg, undefined, 0)} → ${money(s.cur, undefined, 0)}`);
   }
 
   // Kategorisiz ("Diğer" ya da silinmiş kategori)

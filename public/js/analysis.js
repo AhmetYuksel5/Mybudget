@@ -36,7 +36,25 @@ export function compute() {
   const { periodRange, periodOf, inPeriod } = ctx.helpers;
   const inRange = (t, a, b) => t.date >= periodRange(a).start && t.date <= periodRange(b).end;
   const cur = real.filter((t) => inRange(t, from, to));
-  const prev = real.filter((t) => inRange(t, prevFrom, prevTo));
+  // Önceki aralık yalnızca tümüyle kayıtlıysa kıyaslanır (yeni başlayanda yarım ilk ayla kıyas yok);
+  // içinde bulunulan dönem varsa önceki aralığın da aynı günleri alınır
+  const canCompare = ctx.helpers.comparable(prevFrom) && ctx.helpers.comparable(prevTo);
+  const today = ctx.helpers.todayStr();
+  const toR = periodRange(to);
+  const dn = (ds) => { const [y, m, dd] = ds.split("-").map(Number); return Date.UTC(y, m - 1, dd) / 864e5; };
+  const cut = today >= toR.start && today <= toR.end ? dn(toR.end) - dn(today) : 0;
+  const prevEnd = new Date((dn(periodRange(prevTo).end) - cut) * 864e5).toISOString().slice(0, 10);
+  const prev = canCompare ? real.filter((t) => t.date >= periodRange(prevFrom).start && t.date <= prevEnd) : [];
+  // Aylık ortalama: kayıtların başladığı dönemden itibaren
+  const ds = ctx.helpers.dataStart();
+  // Aylık ortalama yalnızca baştan sona kayıtlı ve bitmiş aylardan: yarım ilk ay ve süren ay ortalamayı düşürmesin
+  let nEff = 0, fullExp = 0;
+  for (let k = from; k <= to; k = shift(k, 1)) {
+    const r = periodRange(k);
+    if (!ds || r.end >= today || dn(ds) > dn(r.start) + 3) continue;
+    nEff++;
+    fullExp += real.filter((t) => t.type === "expense" && t.date >= r.start && t.date <= r.end).reduce((a, t) => a + conv(t.amount, t.currency), 0);
+  }
   const amt = (t) => conv(t.amount, t.currency);
   const exp = cur.filter((t) => t.type === "expense");
   const inc = cur.filter((t) => t.type === "income");
@@ -80,6 +98,7 @@ export function compute() {
   const trend = [];
   for (let i = 11; i >= 0; i--) {
     const m = shift(to, -i);
+    if (!ds || periodRange(m).end < ds) continue; // kayıtlar başlamadan önceki aylar boş çubuk olarak gösterilmez
     trend.push({ month: m, value: sum(real.filter((t) => t.type === "expense" && inPeriod(t.date, m))) });
   }
 
@@ -121,7 +140,7 @@ export function compute() {
   prices.sort((a, b) => b.change - a.change);
   ripoffs.sort((a, b) => b.extra - a.extra);
 
-  return { n, from, to, income, expense, prevExpense, cats, merchants, subs, trend, productGroups, products, receiptTotal,
+  return { n, nEff, monthlyAvg: nEff ? fullExp / nEff : 0, canCompare, from, to, income, expense, prevExpense, cats, merchants, subs, trend, productGroups, products, receiptTotal,
     receiptCount: receiptTx.length, prices, ripoffs };
 }
 
@@ -144,7 +163,7 @@ export function render() {
   };
   const save = d.income - d.expense;
   $("#an-kpis").innerHTML = `
-    <div class="card stat expense"><span>Gider</span><strong>${esc(money(d.expense, undefined, 0))}</strong><small>${d.n > 1 ? `aylık ort. ${esc(money(d.expense / d.n, undefined, 0))}` : ""} ${delta(d.expense, d.prevExpense)}</small></div>
+    <div class="card stat expense"><span>Gider</span><strong>${esc(money(d.expense, undefined, 0))}</strong><small>${d.nEff > 1 ? `aylık ort. ${esc(money(d.monthlyAvg, undefined, 0))}` : ""} ${delta(d.expense, d.prevExpense)}</small></div>
     <div class="card stat income"><span>Gelir</span><strong>${esc(money(d.income, undefined, 0))}</strong></div>
     <div class="card stat balance"><span>Tasarruf oranı</span><strong class="${save < 0 ? "neg" : ""}">${d.income ? `%${Math.round((save / d.income) * 100)}` : "—"}</strong><small>${esc(money(save, undefined, 0))}</small></div>`;
 
@@ -206,8 +225,9 @@ async function runAI() {
   const summary = {
     currency: ctx.state.profile.currency || "TRY",
     period: `${d.from} - ${d.to} (${d.n} ay)`,
-    income: r0(d.income), expense: r0(d.expense), previousPeriodExpense: r0(d.prevExpense),
-    categories: d.cats.map((c) => ({ name: c.name, amount: r0(c.value), previous: r0(c.prev) })),
+    income: r0(d.income), expense: r0(d.expense), previousPeriodExpense: d.canCompare ? r0(d.prevExpense) : null,
+    note: d.canCompare ? "" : "Kayıtlar yeni başladı; önceki dönem verisi eksik. Önceki dönemle kıyaslama ve 'artış/azalış' yorumu YAPMA.",
+    categories: d.cats.map((c) => ({ name: c.name, amount: r0(c.value), ...(d.canCompare ? { previous: r0(c.prev) } : {}) })),
     topMerchants: d.merchants.slice(0, 15).map((m) => ({ name: m.name, category: m.cat, amount: r0(m.value), count: m.count })),
     subscriptions: d.subs.map((s) => ({ name: s.name, monthly: r0(s.avg) })),
     monthlyTrend: d.trend.map((t) => ({ month: t.month, expense: r0(t.value) })),

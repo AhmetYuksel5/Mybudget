@@ -966,10 +966,11 @@ function renderStory() {
     $("#story").innerHTML = `<p class="muted">${esc(per)} döneminde henüz gerçekleşen kayıt yok. Ekstre yükleyince burada sade bir özet göreceksin.</p>`;
   } else {
     lines.push(`<b>${esc(per)}</b>: ${esc(money(d.income))} gelir, ${esc(money(d.expense))} gider (${d.count} harcama).`);
-    if (d.prevExp > 0 && d.expense > 0) {
+    if (d.canCompare && d.prevExp > 0 && d.expense > 0) {
       const diff = d.expense - d.prevExp, pct = Math.round((Math.abs(diff) / d.prevExp) * 100);
-      if (pct >= 3) lines.push(`Geçen döneme göre <b class="${diff > 0 ? "out" : "in"}">${esc(money(Math.abs(diff), undefined, 0))} ${diff > 0 ? "daha fazla" : "daha az"}</b> harcadın (%${pct}).`);
-      else lines.push("Harcaman geçen dönemle hemen hemen aynı.");
+      const ref = d.sameDays ? "Geçen dönemin aynı günlerine göre" : "Geçen döneme göre";
+      if (pct >= 3) lines.push(`${ref} <b class="${diff > 0 ? "out" : "in"}">${esc(money(Math.abs(diff), undefined, 0))} ${diff > 0 ? "daha fazla" : "daha az"}</b> harcadın (%${pct}).`);
+      else lines.push(`Harcaman ${d.sameDays ? "geçen dönemin aynı günleriyle" : "geçen dönemle"} hemen hemen aynı.`);
     }
     if (d.top) { const c = catById(d.top[0]); lines.push(`En çok ${esc(c.icon || "")} <b>${esc(c.name)}</b>: ${esc(money(d.top[1], undefined, 0))} (%${Math.round((d.top[1] / d.expense) * 100)}).`); }
     if (d.rise && d.rise[1] >= Math.max(200, d.rise[2] * 0.15) && d.rise[0] !== d.top?.[0]) {
@@ -1676,6 +1677,8 @@ $("#export-btn").addEventListener("click", async () => {
 // ---------- PWA ----------
 const helpers = { rootId: cat.rootId, buildEvents, txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
 ins.init({ fb, state, helpers, cat });
+helpers.comparable = ins.comparable;
+helpers.dataStart = ins.dataStart;
 helpers.reviewCount = (periods) => periods.reduce((a, p) => a + ins.reviewQueue(p).length, 0);
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));
 let analysis = null;
