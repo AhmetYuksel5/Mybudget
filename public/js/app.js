@@ -698,6 +698,7 @@ function renderTxList() {
     return ($("#tx-list").innerHTML = head + list.slice(0, 200).map(txItem).join(""));
   }
   if ($("#tx-view").value === "flat") return ($("#tx-list").innerHTML = list.map(txItem).join(""));
+  if ($("#tx-view").value === "kind") { $("#group-hint").hidden = true; return ($("#tx-list").innerHTML = renderKinds(list)); }
   // Kategori görünümü: ana kategori → alt kategori → kayıtlar. Gruplar kategorilerin ta kendisidir (Özet ve Analiz ile aynı)
   $("#group-hint").hidden = !!state.profile.dndUsed;
   $("#tx-list").innerHTML = catTree(list).map(renderNode).join("");
@@ -755,6 +756,54 @@ function renderNode(n) {
   const extra = n.type === "transfer" ? " · harcama sayılmaz" : n.type === "work" ? " · hesaba katılmaz" : n.type === "loan" ? " · gelir sayılmaz" : n.subs.size ? ` · ${n.subs.size} alt kategori` : "";
   return `<li class="tx-group"${n.catId ? ` data-drop-cat="${esc(n.catId)}"` : ""}><details data-group="${esc(n.key)}" ${openGroups.has(n.key) ? "open" : ""}>
     ${nodeHead(n.cat, n.list, n.type, n.total, extra)}<ul class="tx-list">${inner}</ul></details></li>`;
+}
+
+// ---------- Türe göre: fişteki ürünler mutfak / kahvaltılık / sebze ... diye gruplanır ----------
+const KINDS = [
+  { name: "Mutfak · Yiyecek", icon: "🍽️", color: "#16a34a", groups: {
+    "Meyve-Sebze": "🥦", "Et-Tavuk-Balık": "🍗", "Süt ürünleri": "🥛", "Peynir-Kahvaltılık": "🧀", "Yumurta": "🥚",
+    "Ekmek-Fırın": "🥖", "Temel gıda": "🍝", "Yağ": "🫒", "Dondurulmuş-Hazır yemek": "🍱", "Atıştırmalık-Tatlı": "🍫" } },
+  { name: "İçecek", icon: "🥤", color: "#0ea5e9", groups: { "İçecek": "🥤", "Çay-Kahve": "☕", "Alkol-Tütün": "🍷" } },
+  { name: "Ev · Temizlik", icon: "🧽", color: "#8b5cf6", groups: { "Temizlik": "🧴", "Ev-Mutfak": "🍳", "Poşet": "🛍️" } },
+  { name: "Bakım · Bebek", icon: "🧼", color: "#ec4899", groups: { "Kişisel bakım": "🪥", "Bebek": "🍼" } },
+  { name: "Evcil hayvan", icon: "🐾", color: "#f59e0b", groups: { "Evcil hayvan": "🐾" } },
+  { name: "Diğer ürünler", icon: "📦", color: "#94a3b8", groups: { "Diğer": "📦" } },
+];
+function renderKinds(list) {
+  const withItems = list.filter((t) => t.type === "expense" && !t.planned && t.items?.length);
+  const noItems = list.filter((t) => t.type === "expense" && !t.planned && !t.items?.length).length;
+  const tree = KINDS.map((k) => ({ ...k, subs: new Map(), total: 0, count: 0 }));
+  const kindOf = (g) => tree.find((k) => k.groups[g]) || tree[tree.length - 1];
+  for (const t of withItems) for (const i of t.items) {
+    const g = i.group && KINDS.some((k) => k.groups[i.group]) ? i.group : "Diğer";
+    const k = kindOf(g);
+    const amt = conv(Number(i.total) || 0, t.currency);
+    const sub = k.subs.get(g) || k.subs.set(g, { total: 0, prods: new Map() }).get(g);
+    const pk = fb.productKey(i.product || i.name) || i.name;
+    const pr = sub.prods.get(pk) || sub.prods.set(pk, { name: i.product || i.name || "Ürün", total: 0, qty: 0, unit: i.unit || "", n: 0, last: t, stores: new Set() }).get(pk);
+    pr.total += amt; pr.qty += Number(i.qty) || 1; pr.n++; pr.stores.add(t.store || txName(t) || "");
+    if (t.date > pr.last.date) pr.last = t;
+    sub.total += amt; k.total += amt; k.count++;
+  }
+  const head = (icon, color, name, small, total) => `<summary><span class="tx-icon" style="background:${esc(color)}22">${esc(icon)}</span>
+    <span class="tx-main"><strong>${esc(name)}</strong><small>${small}</small></span>
+    <span class="tx-amt expense">−${esc(money(total))}</span><span class="chev" aria-hidden="true">▸</span></summary>`;
+  const qtyTxt = (p) => { const q = Math.round(p.qty * 100) / 100; return /kg|lt|l\b/i.test(p.unit) ? `${q} ${p.unit}` : `${q} adet`; };
+  const out = tree.filter((k) => k.count).sort((a, b) => b.total - a.total).map((k) => {
+    const subs = [...k.subs].sort((a, b) => b[1].total - a[1].total).map(([g, sub]) => {
+      const prods = [...sub.prods.values()].sort((a, b) => b.total - a.total).map((p) => `<li class="tx" data-id="${esc(p.last.id)}">
+        <span class="tx-main"><strong>${esc(p.name)}</strong><small>${esc(qtyTxt(p))} · ${p.n} kez · ${esc([...p.stores].filter(Boolean).join(", "))} · son ${esc(fmtDate(p.last.date))}</small></span>
+        <span class="tx-amt expense">−${esc(money(p.total))}</span></li>`).join("");
+      const key = "k:" + g;
+      return `<li class="tx-sub"><details data-group="${esc(key)}" ${openGroups.has(key) ? "open" : ""}>
+        ${head(k.groups[g], k.color, g, `${sub.prods.size} ürün`, sub.total)}<ul class="tx-list">${prods}</ul></details></li>`;
+    }).join("");
+    const key = "K:" + k.name;
+    return `<li class="tx-group"><details data-group="${esc(key)}" ${openGroups.has(key) ? "open" : ""}>
+      ${head(k.icon, k.color, k.name, `${k.count} ürün satırı · ${k.subs.size} tür`, k.total)}<ul class="tx-list">${subs}</ul></details></li>`;
+  }).join("");
+  const note = noItems ? `<li class="muted small" style="list-style:none;padding:.5rem .2rem">🧾 Fişi olmayan ${noItems} harcama burada görünmez: ürün türleri fişten okunur. Market fişlerini tarattıkça bu liste dolar.</li>` : "";
+  return out ? out + note : emptyLi("Bu ay fişli harcama yok. 🧾 Fiş tara ile market fişlerini eklersen ürünler türlerine göre (sebze, kahvaltılık, temizlik…) burada toplanır.");
 }
 
 // ---------- Sürükle-bırak ile kategori değiştirme ----------
