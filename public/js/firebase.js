@@ -499,6 +499,9 @@ export const spendingStrategy = (summary) => askGeminiText(
 Somut, rakama dayalı, uygulanabilir bir analiz yap. Genel geçer tavsiye ("bütçe yapın") verme; verideki gerçek kalemlere atıf yap.
 Özellikle: artan kategoriler, en çok harcanan işyerleri, abonelikler, aynı ürünü farklı yerlerden pahalı alma ("kazık"),
 ürün gruplarında aşırılık, market sepeti alışkanlıkları ve gelir-gider dengesi.
+kitchenUnitPrices (₺/kg, ₺/L, ₺/adet) ve storeComparison varsa: hangi ürünü hangi mağazadan / hangi markadan almanın
+daha uygun olduğunu ürün ürün söyle; yalnızca verideki fiyatlara dayan, piyasa fiyatı uydurma.
+"note" alanı kıyaslama yapma diyorsa önceki dönemle kıyaslama yapma.
 Her öneri için tahmini aylık tasarrufu (savingMonthly, sayı) ver. Türkçe yaz, samimi ama net ol.
 
 ${JSON.stringify(summary)}`,

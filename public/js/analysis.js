@@ -1,5 +1,6 @@
 // Harcama analizi: kategori/işyeri/abonelik/ürün/fiyat + yapay zeka stratejisi
 let ctx;
+import { analyzeKitchen } from "./kitchen.js";
 const MONTHS = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
 
 const shift = (key, d) => {
@@ -138,10 +139,15 @@ export function compute() {
         extra: (i.up - cheapest.up) * (Number(i.qty) || 1) }));
   }
   prices.sort((a, b) => b.change - a.change);
+
+  // Mutfak: birim fiyat (₺/kg, ₺/L, ₺/adet), en uygun mağaza/marka ve olası tasarruf
+  const kitchen = analyzeKitchen(
+    real.filter((t) => t.items?.length).flatMap((t) => t.items.map((i) => ({ date: t.date, store: merchantOf(t), group: i.group, item: i }))),
+    periodRange(from).start, periodRange(to).end);
   ripoffs.sort((a, b) => b.extra - a.extra);
 
   return { n, nEff, monthlyAvg: nEff ? fullExp / nEff : 0, canCompare, from, to, income, expense, prevExpense, cats, merchants, subs, trend, productGroups, products, receiptTotal,
-    receiptCount: receiptTx.length, prices, ripoffs };
+    receiptCount: receiptTx.length, prices, ripoffs, kitchen };
 }
 
 // ---------- Çizim ----------
@@ -194,6 +200,8 @@ export function render() {
       + `<div class="an-row"><b>Yıllık toplam</b><b class="r">~${esc(money(d.subs.reduce((a, s) => a + s.avg, 0) * 12, undefined, 0))}</b></div>`
     : empty("Henüz tespit edilen abonelik yok (en az 3 aylık ekstre gerekir).");
 
+  renderKitchen(d.kitchen);
+
   $("#an-basket-note").textContent = d.receiptCount
     ? `${d.receiptCount} fiş · toplam ${money(d.receiptTotal, undefined, 0)} · fiş başına ort. ${money(d.receiptTotal / d.receiptCount, undefined, 0)}`
     : "İşlemler > Fiş tara ile market fişlerini yükledikçe ürün grupları burada görünür.";
@@ -216,6 +224,42 @@ export function render() {
     : `<tr><td class="muted">Aynı ürünü en az iki kez aldığında fiyatı takip edilir.</td></tr>`;
 }
 
+// ---------- Mutfak alışverişi ----------
+const UNIT = { kg: "kg", L: "L", adet: "adet" };
+const kitchenView = { all: false };
+function renderKitchen(k) {
+  const { $, esc, money, num } = ctx.helpers;
+  const box = $("#an-kitchen");
+  if (!k.products.length) {
+    box.innerHTML = `<p class="muted">Henüz mutfak ürünü içeren fiş yok. Market fişlerini <b>İşlemler › Fiş tara</b> ile ekledikçe her ürünün kilo / litre / adet fiyatı çıkar ve en uygun yer gösterilir.</p>`;
+    return;
+  }
+  const p2 = (x) => num(Math.round(x * 100) / 100);
+  const head = `<div class="kit-sum">
+      <div><span>Mutfak alışverişi</span><b>${esc(money(k.spend, undefined, 0))}</b><small>${k.products.length} ürün</small></div>
+      <div class="${k.saving >= 1 ? "save" : ""}"><span>En uygun yerden alsaydın</span><b>${k.saving >= 1 ? "−" + esc(money(k.saving, undefined, 0)) : "—"}</b><small>${k.saving >= 1 ? `%${Math.round((k.saving / k.spend) * 100)} daha az` : "fark yok ya da karşılaştırma yok"}</small></div>
+    </div>`;
+  const stores = k.storeIndex.length >= 2
+    ? `<h4>Mağazalar (aynı ürünler üzerinden)</h4>` + k.storeIndex.map((s, i) => `<div class="an-row"><span>${i === 0 ? "🏆 " : ""}${esc(s.store)}<small>${s.n} ortak ürün</small></span>
+        <span class="r ${i === 0 ? "in" : "out"}">${s.ratio < 1.005 ? "en uygun" : `+%${Math.round((s.ratio - 1) * 100)} pahalı`}</span></div>`).join("")
+    : "";
+  const list = kitchenView.all ? k.products : k.products.slice(0, 12);
+  const rows = list.map((p) => {
+    const u = UNIT[p.kind];
+    const cheaper = p.best && p.best.price < p.avg * 0.97;
+    const brand = p.brands.length > 1 ? ` · en uygun marka <b>${esc(p.brands[0].brand)}</b> ${p2(p.brands[0].price)} ₺/${u}` : "";
+    return `<tr><td class="desc"><b>${esc(p.name)}</b><br><small class="muted">${p.count} alım · son: ${esc(p.last.store)}${brand}</small></td>
+      <td class="num">${p2(p.avg)}<small class="muted"> ₺/${u}</small></td>
+      <td class="num">${cheaper ? `<b class="in">${p2(p.best.price)}</b><br><small class="muted">${esc(p.best.store)}</small>` : p.seen > 1 ? '<small class="muted">zaten en uygun</small>' : '<small class="muted">tek fiyat</small>'}</td>
+      <td class="num">${p.saving >= 1 ? `<b class="in">−${esc(money(p.saving, undefined, 0))}</b>` : ""}</td></tr>`;
+  }).join("");
+  box.innerHTML = head + stores + `<h4>Ürünlerin birim fiyatı</h4><div class="table-wrap"><table class="ledger kit-table">
+      <tr><th>Ürün</th><th class="num">Ödediğin</th><th class="num">En uygun</th><th class="num">Fark</th></tr>${rows}</table></div>`
+    + (k.products.length > 12 ? `<button class="btn small" type="button" id="kit-more">${kitchenView.all ? "Daha az göster" : `Tüm ürünler (${k.products.length})`}</button>` : "")
+    + `<p class="muted small">Fiyatlar kendi fişlerinden; zam etkisi olmasın diye yalnızca birbirine yakın (±2 ay) tarihli fiyatlar karşılaştırılır. Farklı boyutlar kilo/litre başına çevrilir.</p>`;
+  $("#kit-more")?.addEventListener("click", () => { kitchenView.all = !kitchenView.all; renderKitchen(k); });
+}
+
 // ---------- Yapay zeka stratejisi ----------
 async function runAI() {
   const { $, esc, money, toast } = ctx.helpers;
@@ -236,6 +280,9 @@ async function runAI() {
       topProducts: d.products.slice(0, 20).map((p) => ({ name: p.name, amount: r0(p.value), times: p.count })) },
     priceIncreases: d.prices.filter((p) => p.change > 0.05).slice(0, 10).map((p) => ({ product: p.name, first: p.first.up, last: p.last.up })),
     overpaid: d.ripoffs.slice(0, 10).map((r) => ({ product: r.name, paid: r.paid, at: r.store, cheapest: r.best, cheapestAt: r.bestStore })),
+    kitchenUnitPrices: d.kitchen.products.slice(0, 20).map((p) => ({ product: p.name, unit: p.kind, youPaid: Math.round(p.avg * 100) / 100,
+      cheapest: Math.round(p.best.price * 100) / 100, cheapestAt: p.best.store, brands: p.brands.slice(0, 3), possibleSaving: r0(p.saving) })),
+    storeComparison: d.kitchen.storeIndex.map((s) => ({ store: s.store, vsCheapestPct: Math.round((s.ratio - 1) * 100), products: s.n })),
     budgetLimits: ctx.state.categories.filter((c) => c.budget > 0).map((c) => ({ name: c.name, monthlyLimit: c.budget })),
   };
   const btn = $("#an-ai");

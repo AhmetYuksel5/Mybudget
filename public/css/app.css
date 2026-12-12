@@ -344,3 +344,14 @@ dialog input[type=file] { margin: .5rem 0; }
 .warn-box { background: #fef3c7; color: #78350f; border-radius: 10px; padding: .6rem .75rem; line-height: 1.45; }
 .warn-box .btn { margin-top: .4rem; }
 .warn-text { color: #b45309; font-weight: 500; }
+
+/* Mutfak: birim fiyat */
+.kit-sum { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-bottom: .6rem; }
+.kit-sum > div { background: #f1f5f9; border-radius: 12px; padding: .6rem .75rem; display: flex; flex-direction: column; }
+.kit-sum > div.save { background: #dcfce7; }
+.kit-sum span { font-size: .8rem; color: #475569; }
+.kit-sum b { font-size: 1.25rem; }
+.kit-sum small { color: #64748b; }
+.kit-table td small { font-weight: 400; }
+#an-kitchen h4 { margin: .8rem 0 .3rem; }
+#kit-more { margin-top: .5rem; }
