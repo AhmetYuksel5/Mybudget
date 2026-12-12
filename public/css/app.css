@@ -302,7 +302,7 @@ dialog input[type=file] { margin: .5rem 0; }
 .tx-group summary { display: flex; align-items: center; gap: .75rem; padding: .65rem .25rem; cursor: pointer; list-style: none; }
 .tx-group summary::-webkit-details-marker { display: none; }
 .tx-group .chev { display: inline-block; color: var(--muted); transition: transform .15s; }
-.tx-group details[open] .chev { transform: rotate(90deg); }
+
 .tx-group .tx-list { padding-left: 1rem; border-left: 2px solid var(--border); margin: 0 0 .5rem .9rem; }
 
 /* Sürükle-bırak gruplama */
@@ -328,3 +328,14 @@ dialog input[type=file] { margin: .5rem 0; }
 .cat-tree { display: grid; gap: .5rem; }
 .cat-node .chips.sub { margin: .35rem 0 0 1rem; padding-left: .6rem; border-left: 2px solid var(--border); }
 .cat-node .chips.sub .chip { font-size: .8rem; }
+#cat-new { border-color: var(--primary); color: var(--primary); }
+#cat-new.drop-target { background: color-mix(in srgb, var(--primary) 15%, var(--surface)); }
+.tx-sub { list-style: none; border-bottom: 1px solid var(--border); }
+.tx-sub:last-child { border-bottom: 0; }
+.tx-sub summary { display: flex; align-items: center; gap: .6rem; padding: .5rem .25rem; cursor: pointer; list-style: none; }
+.tx-sub summary::-webkit-details-marker { display: none; }
+.tx-sub summary .tx-icon { width: 32px; height: 32px; font-size: 1rem; }
+.tx-sub .chev { display: inline-block; color: var(--muted); transition: transform .15s; }
+.tx-sub details[open] > summary .chev { transform: rotate(90deg); }
+.tx-group details[open] > summary .chev { transform: rotate(90deg); }
+.tx-sub.drop-target, .tx-group.drop-target { outline-offset: -4px; }

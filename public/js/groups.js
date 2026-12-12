@@ -1,6 +1,6 @@
-// Kullanıcının sürükle-bırak ile kurduğu harcama grupları ve gruptan "ne topladığını" öğrenme.
-// Saf fonksiyonlar (Firebase yok). Gruplar şifreli profilde saklanır: profile.txGroups
-// Grup: { id, name, keys: [işyeri anahtarı], exclude: [anahtar], sector: "eczane" | null, stems: ["ecza"] }
+// Bir kategoride toplanan işyerlerinden "ne toplandığını" öğrenme (sürükle-bırak sonrası benzerleri taşımak için).
+// Saf fonksiyonlar (Firebase yok). Kural: { keys, exclude, sector: "eczane" | null, stems: ["ecza"] }
+// (keys/exclude yalnızca eski sürümdeki grupları kategoriye dönüştürürken kullanılır.)
 import { merchantKey, merchantWords } from "./text.js";
 
 /** Türkçe harfleri sadeleştirir: "ECZANESİ" -> "eczanesi", "Şifa" -> "sifa" */
@@ -72,35 +72,4 @@ export function explain(features) {
   if (features.sector) return `Demek ki ${sectorById(features.sector).what} bir yerde topluyorsun`;
   if (features.stems?.length) return `Demek ki adında “${features.stems.join("”, “")}” geçen yerleri bir yerde topluyorsun`;
   return "";
-}
-
-/** Sürükle-bırak: kaynak anahtar(lar) hedef gruba ya da hedef işyeriyle yeni bir gruba.
- *  groups değiştirilmez, yeni dizi döner. samplesOf(keys) -> örnek metinler. Sonuç: {groups, group, before:Set(otomatik üye anahtarları)} */
-export function drop(groups, { srcKeys, srcGroupId, targetGroupId, targetKey, targetName, srcNames = [] }, samplesOf) {
-  let gs = groups.map((g) => ({ ...g, keys: [...(g.keys || [])], exclude: [...(g.exclude || [])], stems: [...(g.stems || [])] }));
-  const src = gs.find((g) => g.id === srcGroupId);
-  let keys = [...srcKeys];
-  if (src) { keys = [...new Set([...src.keys, ...keys])]; }
-  let target = gs.find((g) => g.id === targetGroupId);
-  if (src && target && src.id === target.id) return null;
-  if (!target) {
-    target = { id: "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: "", keys: targetKey ? [targetKey] : [], exclude: [], sector: null, stems: [], created: Date.now() };
-    gs.push(target);
-  }
-  // Kaynak başka gruplardan çıkar (bir işyeri tek grupta olur)
-  gs.forEach((g) => { if (g !== target) g.keys = g.keys.filter((k) => !keys.includes(k)); });
-  if (src) gs = gs.filter((g) => g.id !== src.id);
-  target.keys = [...new Set([...target.keys, ...keys])];
-  target.exclude = target.exclude.filter((k) => !target.keys.includes(k));
-  const f = learn(samplesOf(target.keys));
-  Object.assign(target, f);
-  if (!target.name || target.autoName) { target.name = suggestName(f, [targetName, ...srcNames].filter(Boolean)); target.autoName = true; }
-  gs = gs.filter((g) => g.keys.length);
-  return { groups: gs, group: target };
-}
-
-/** Bir işyerini gruptan çıkarır; öğrenilen kurala bir daha takılmaması için istisnaya yazılır */
-export function removeKey(groups, groupId, key) {
-  return groups.map((g) => g.id !== groupId ? g : { ...g, keys: (g.keys || []).filter((k) => k !== key), exclude: [...new Set([...(g.exclude || []), key])] })
-    .filter((g) => g.keys.length);
 }

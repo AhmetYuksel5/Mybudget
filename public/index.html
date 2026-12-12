@@ -224,7 +224,7 @@
             <option value="income">Gelirler</option>
           </select>
           <select id="tx-view" aria-label="Görünüm">
-            <option value="group">Gruplu</option>
+            <option value="group">Kategoriye göre</option>
             <option value="flat">Tek tek</option>
           </select>
         </div>
@@ -232,8 +232,8 @@
           <button class="btn" id="import-btn" type="button">📄 Ekstre yükle</button>
           <button class="btn" id="receipt-btn" type="button">🧾 Fiş tara</button>
         </div>
-        <p class="muted small" id="group-hint" hidden>💡 İpucu: bir satıra basılı tutup başka bir satırın üstüne sürükle; ikisi tek grupta toplanır, benzerlerini de ben eklerim.</p>
-        <div id="group-out" class="group-out" hidden>⬆️ Gruptan çıkarmak için buraya bırak</div>
+        <p class="muted small" id="group-hint" hidden>💡 İpucu: bir kaydı basılı tutup başka bir kategorinin (ya da kaydın) üstüne sürükle: o yerin tüm harcamaları o kategoriye geçer, benzer yerleri de ben taşırım.</p>
+        <div id="cat-new" class="group-out" hidden>＋ Buraya bırak: yeni alt kategori oluştur</div>
         <ul id="tx-list" class="tx-list card"></ul>
       </div>
 

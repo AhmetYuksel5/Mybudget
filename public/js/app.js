@@ -219,6 +219,7 @@ fb.watchAuth(async (user) => {
     state.profileLoaded = true;
     migrateCash();
     migrateSubs();
+    migrateGroups();
     fillSettings();
     subscribeMonth();
   }));
@@ -226,6 +227,7 @@ fb.watchAuth(async (user) => {
     state.categories = cats;
     migrateCash();
     migrateSubs();
+    migrateGroups();
     render();
   }));
   $("#an-ai-out").innerHTML = "";
@@ -240,6 +242,7 @@ fb.watchAuth(async (user) => {
     state.txLoaded = true;
     migrateCash();
     migrateSubs();
+    migrateGroups();
     cat.bootstrapRules();
     render();
   }));
@@ -665,48 +668,80 @@ function renderTxList() {
   });
   if (!list.length) return ($("#tx-list").innerHTML = emptyLi("Kayıt bulunamadı."));
   if (q || $("#tx-view").value === "flat") return ($("#tx-list").innerHTML = list.map(txItem).join(""));
-  // Gruplu görünüm: aynı işyerinin işlemleri tek satırda toplanır, dokununca açılır
-  const drag = (t, gid) => {
-    const m = ins.merchantOf(t);
-    if (t.planned || t.type === "transfer" || t.type === "work" || m.key.startsWith("cat:")) return txItem(t);
-    return txItem(t).replace('<li class="tx"', `<li class="tx" data-drag="tx" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}"${gid ? ` data-in-group="${esc(gid)}"` : ""}`)
-      .replace("</strong>", t._auto ? '<span class="tag">otomatik</span></strong>' : "</strong>");
-  };
-  const groups = ins.groupTx(list);
-  $("#group-hint").hidden = !!(state.profile.txGroups || []).length || groups.length < 3;
-  $("#tx-list").innerHTML = groups.map((g) => {
-    if (g.list.length === 1 && !g.gid) return drag(g.list[0]);
-    const c = g.gid ? { icon: "📁", color: "#6366f1" } : g.small ? { icon: "🪙", color: "#94a3b8" } : catById(g.list[0].categoryId);
-    const dragAttr = g.gid ? ` data-drag="g" data-gid="${esc(g.gid)}"` : g.mkey ? ` data-drag="m" data-mkey="${esc(g.mkey)}" data-mname="${esc(g.name)}"` : "";
-    const note = g.type === "transfer" ? " · harcama sayılmaz" : g.type === "work" ? " · hesaba katılmaz" : "";
-    const sign = g.type === "income" ? "+" : g.type === "expense" ? "−" : "";
-    const planned = g.list.every((t) => t.planned);
-    const tools = g.gid ? `<li class="group-tools"><button class="link small" type="button" data-g-rename="${esc(g.gid)}">✎ Adını değiştir</button>
-        <button class="link small" type="button" data-g-delete="${esc(g.gid)}">Grubu dağıt</button></li>` : "";
-    return `<li class="tx-group"${dragAttr}><details data-group="${esc(g.key)}" ${openGroups.has(g.key) ? "open" : ""}>
-      <summary><span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
-        <span class="tx-main"><strong>${esc(g.name)}</strong><small>${g.list.length} işlem${g.small ? " · her biri küçük tutarlı" : ""}${planned ? " · planlı" : ""}${note} · son ${esc(fmtDate(g.list[0].date))}</small></span>
-        <span class="tx-amt ${g.type === "work" ? "work" : g.type}">${g.type === "transfer" ? "↔" : sign + esc(money(g.total))}</span><span class="chev" aria-hidden="true">▸</span></summary>
-      <ul class="tx-list">${g.list.map((t) => drag(t, g.gid)).join("")}${tools}</ul></details></li>`;
-  }).join("");
+  // Kategori görünümü: ana kategori → alt kategori → kayıtlar. Gruplar kategorilerin ta kendisidir (Özet ve Analiz ile aynı)
+  $("#group-hint").hidden = !!state.profile.dndUsed;
+  $("#tx-list").innerHTML = catTree(list).map(renderNode).join("");
 }
 const openGroups = new Set();
+const SPECIAL = { transfer: "Hesaplar arası transferler", work: "İş avansı / harcamaları", loan: "Krediler" };
+/** Listeyi kategori ağacına çevirir */
+function catTree(list) {
+  const nodes = new Map();
+  for (const t of list) {
+    const key = t.planned ? "plan" : SPECIAL[t.type] ? t.type : `c:${t.type}:${cat.rootId(t.categoryId)}`;
+    if (!nodes.has(key)) {
+      const rid = key.startsWith("c:") ? cat.rootId(t.categoryId) : null;
+      const c = rid ? catById(rid) : key === "plan" ? { name: "Planlananlar", icon: "📅", color: "#94a3b8" } : { ...catById(t.type), name: SPECIAL[t.type] };
+      nodes.set(key, { key, cat: c, catId: rid, type: t.type, list: [], subs: new Map() });
+    }
+    const n = nodes.get(key);
+    n.list.push(t);
+    if (n.catId && t.categoryId !== n.catId) (n.subs.get(t.categoryId) || n.subs.set(t.categoryId, []).get(t.categoryId)).push(t);
+  }
+  const sum = (l) => l.reduce((a, t) => a + conv(t.amount, t.currency), 0);
+  const out = [...nodes.values()];
+  out.forEach((n) => (n.total = sum(n.list)));
+  const rank = (n) => (!n.catId ? 2 : n.type === "income" ? 1 : 0);
+  return out.sort((a, b) => rank(a) - rank(b) || b.total - a.total);
+}
+function nodeHead(c, list, type, total, extra = "") {
+  const sign = type === "income" || type === "loan" ? "+" : type === "expense" ? "−" : "";
+  return `<summary><span class="tx-icon" style="background:${esc(c.color || "#94a3b8")}22">${esc(c.icon || "•")}</span>
+    <span class="tx-main"><strong>${esc(c.name)}</strong><small>${list.length} işlem${extra} · son ${esc(fmtDate(list.reduce((a, t) => (t.date > a ? t.date : a), "")))}</small></span>
+    <span class="tx-amt ${type === "work" ? "work" : type}">${type === "transfer" ? "↔" : sign + esc(money(total))}</span><span class="chev" aria-hidden="true">▸</span></summary>`;
+}
+/** Sürüklenebilir kayıt: aynı işyerinin tüm kayıtları birlikte taşınır */
+function dragItem(t) {
+  const m = ins.merchantOf(t);
+  const html = txItem(t);
+  if (t.planned || !["expense", "income"].includes(t.type) || t.splits?.length || m.key.startsWith("cat:")) return html;
+  return html.replace('<li class="tx"', `<li class="tx" data-drag="tx" data-mkey="${esc(m.key)}" data-mname="${esc(m.name)}" data-cat="${esc(t.categoryId)}" data-type="${t.type}"`);
+}
+function renderNode(n) {
+  const sum = (l) => l.reduce((a, t) => a + conv(t.amount, t.currency), 0);
+  const byDate = (l) => [...l].sort((a, b) => b.date.localeCompare(a.date));
+  let inner;
+  if (n.subs.size) {
+    const subs = [...n.subs].map(([sid, l]) => [sid, l, sum(l)]).sort((a, b) => b[2] - a[2]);
+    const direct = n.list.filter((t) => t.categoryId === n.catId);
+    if (direct.length) subs.push([n.catId, direct, sum(direct), true]);
+    inner = subs.map(([sid, l, total, general]) => {
+      const c = general ? { name: "Genel (alt kategorisiz)", icon: "•", color: n.cat.color } : catById(sid);
+      const k = (general ? "g:" : "s:") + sid;
+      return `<li class="tx-sub" data-drop-cat="${esc(sid)}"><details data-group="${esc(k)}" ${openGroups.has(k) ? "open" : ""}>
+        ${nodeHead(c, l, n.type, total)}<ul class="tx-list">${byDate(l).map(dragItem).join("")}</ul></details></li>`;
+    }).join("");
+  } else inner = byDate(n.list).map(dragItem).join("");
+  const extra = n.type === "transfer" ? " · harcama sayılmaz" : n.type === "work" ? " · hesaba katılmaz" : n.type === "loan" ? " · gelir sayılmaz" : n.subs.size ? ` · ${n.subs.size} alt kategori` : "";
+  return `<li class="tx-group"${n.catId ? ` data-drop-cat="${esc(n.catId)}"` : ""}><details data-group="${esc(n.key)}" ${openGroups.has(n.key) ? "open" : ""}>
+    ${nodeHead(n.cat, n.list, n.type, n.total, extra)}<ul class="tx-list">${inner}</ul></details></li>`;
+}
 
-// ---------- Sürükle-bırak ile gruplama ----------
-// Bir satıra basılı tut (fareyle sürükle), başka bir satırın üstüne bırak: ikisi aynı grupta toplanır.
-// Gruptan çıkarmak için üstte beliren "Gruptan çıkar" alanına bırak.
+// ---------- Sürükle-bırak ile kategori değiştirme ----------
+// Bir kaydı basılı tut (fareyle sürükle), bir kategorinin ya da başka bir kaydın üstüne bırak:
+// o işyerinin tüm kayıtları o kategoriye geçer, kural öğrenilir; benzer yerler de (ör. diğer eczaneler) birlikte taşınır.
 const dnd = { pending: null, active: null, ghost: null, target: null, scroll: 0, justDropped: 0 };
 const txListEl = $("#tx-list");
-const outZone = $("#group-out");
+const newZone = $("#cat-new");
 function dndStart(row, x, y) {
   dnd.active = row;
   row.classList.add("dragging");
   const g = document.createElement("div");
   g.className = "drag-ghost";
-  g.textContent = row.dataset.gid ? (row.querySelector("strong")?.textContent || "Grup") : row.dataset.mname || "";
+  g.textContent = row.dataset.mname || "";
   document.body.append(g);
   dnd.ghost = g;
-  outZone.hidden = !row.dataset.inGroup;
+  newZone.hidden = false;
   document.body.classList.add("is-dragging");
   navigator.vibrate?.(20);
   dndMove(x, y);
@@ -714,8 +749,11 @@ function dndStart(row, x, y) {
 function dndMove(x, y) {
   dnd.ghost.style.transform = `translate(${x + 12}px, ${y - 20}px)`;
   const el = document.elementFromPoint(x, y);
-  let t = el?.closest("#group-out") || el?.closest("#tx-list [data-drag]");
-  if (t && t !== outZone && (t === dnd.active || dnd.active.contains(t) || t.contains(dnd.active) && !dnd.active.dataset.inGroup)) t = null;
+  let t = el?.closest("#cat-new") || el?.closest("#tx-list .tx[data-cat], #tx-list [data-drop-cat]");
+  if (t && t !== newZone) {
+    const to = t.dataset.cat || t.dataset.dropCat;
+    if (t === dnd.active || to === dnd.active.dataset.cat || catById(to).type !== dnd.active.dataset.type) t = null;
+  }
   if (t !== dnd.target) { dnd.target?.classList.remove("drop-target"); t?.classList.add("drop-target"); dnd.target = t; }
   dnd.scroll = y < 90 ? -12 : y > innerHeight - 140 ? 12 : 0;
 }
@@ -730,38 +768,55 @@ async function dndEnd(cancel) {
   dnd.target?.classList.remove("drop-target");
   dnd.target = null;
   dnd.ghost?.remove();
-  outZone.hidden = true;
+  newZone.hidden = true;
   document.body.classList.remove("is-dragging");
-  dnd.justDropped = Date.now();
-  if (target) await applyDrop(src, target);
+  dnd.justDropped = performance.now();
+  if (target) await applyDrop(src, target).catch((e) => toast("Taşınamadı: " + (e.code || e.message)));
+}
+/** Bir işyerinin kayıtlarını kategoriye taşır ve kuralı öğrenir; taşınan kayıt sayısını döndürür */
+async function moveMerchant(key, to, type) {
+  const txs = state.allTx.filter((t) => t.type === type && !t.splits?.length && ins.merchantOf(t).key === key);
+  const ids = txs.filter((t) => t.categoryId !== to).map((t) => t.id);
+  if (ids.length) await fb.setCategoryMany(state.user.uid, ids, to);
+  if (txs[0]) cat.learnMerchant(ins.textOf(txs[0]), to);
+  return ids.length;
 }
 async function applyDrop(src, target) {
-  const groups = state.profile.txGroups || [];
-  let res, msg;
-  if (target === outZone) {
-    const gid = src.dataset.inGroup;
-    const g = groups.find((x) => x.id === gid);
-    res = { groups: G.removeKey(groups, gid, src.dataset.mkey) };
-    msg = `${src.dataset.mname} “${g?.name || "grup"}” grubundan çıkarıldı; benzerleri de artık oraya otomatik girmez`;
-  } else {
-    const srcGid = src.dataset.gid || null;
-    const tGid = target.dataset.gid || target.dataset.inGroup || null;
-    const before = tGid ? ins.autoMembers(groups, tGid) : new Map();
-    res = G.drop(groups, { srcKeys: src.dataset.mkey ? [src.dataset.mkey] : [], srcGroupId: srcGid, targetGroupId: tGid,
-      targetKey: tGid ? null : target.dataset.mkey, targetName: target.dataset.mname, srcNames: [src.dataset.mname] }, ins.samplesOf);
-    if (!res) return;
-    const after = ins.autoMembers(res.groups, res.group.id);
-    const added = [...after].filter(([k]) => !before.has(k) && !res.group.keys.includes(k)).map(([, n]) => n);
-    const why = G.explain(res.group);
-    msg = (why ? `${why} 👍` : `“${res.group.name}” grubunda toplandı.`)
-      + (added.length ? ` Benzer ${added.length} yer daha bu gruba eklendi: ${added.slice(0, 3).join(", ")}${added.length > 3 ? "…" : ""}` : "");
-    ["expense", "income"].forEach((ty) => openGroups.add(`${ty}|g:${res.group.id}`)); // yeni grup açık görünsün
+  const { mkey, mname, type } = src.dataset;
+  const from = src.dataset.cat;
+  let to;
+  if (target === newZone) {
+    const root = cat.rootId(from);
+    const top = root === cat.otherCat(type) || type === "income";
+    const name = prompt(top ? `${mname} için yeni kategorinin adı` : `“${catById(root).name}” altında yeni alt kategorinin adı (${mname} buraya taşınacak)`, "")?.trim();
+    if (!name) return;
+    to = await createCategory(name.slice(0, 40), type, top ? "📁" : "", top ? "" : root);
+  } else to = target.dataset.cat || target.dataset.dropCat;
+  if (!to || to === from) return;
+  await moveMerchant(mkey, to, type);
+  // Hedef kategorideki yerlerin ortak özelliği (sektör / ortak kelime) öğrenilir; "Diğer"de ya da aynı ana kategorinin
+  // genelinde duran benzer yerler de buraya taşınır. Kullanıcının başka bir kategoriye koyduğu yerlere dokunulmaz.
+  const members = new Set([mkey]);
+  state.allTx.forEach((t) => { if (t.categoryId === to) members.add(ins.merchantOf(t).key); });
+  const f = members.size >= 2 ? G.learn(ins.samplesOf([...members])) : { sector: null, stems: [] };
+  const moved = [];
+  if (f.sector || f.stems.length) {
+    const rule = [{ id: "x", keys: [], exclude: [], ...f }];
+    const loose = new Set([cat.otherCat(type), cat.rootId(to)]);
+    const seen = new Set(members);
+    for (const t of state.allTx) {
+      const m = ins.merchantOf(t);
+      if (t.type !== type || t.planned || seen.has(m.key) || m.key.startsWith("cat:") || !loose.has(t.categoryId) || t.categoryId === to) continue;
+      seen.add(m.key);
+      if (G.groupFor(ins.textOf(t), rule)?.auto) { await moveMerchant(m.key, to, type); moved.push(m.name); }
+    }
   }
-  state.profile.txGroups = res.groups;
-  renderTxList();
-  toast(msg);
-  try { await fb.saveProfile(state.user.uid, { txGroups: res.groups }); }
-  catch (e) { toast("Grup kaydedilemedi: " + (e.code || e.message)); }
+  const why = G.explain(f);
+  toast(`${mname} → ${catPath(to)}.` + (why ? ` ${why} 👍` : "")
+    + (moved.length ? ` Benzer ${moved.length} yer daha buraya taşındı: ${moved.slice(0, 3).join(", ")}${moved.length > 3 ? "…" : ""}` : ""));
+  const rid = cat.rootId(to);
+  openGroups.add(`c:${type}:${rid}`);
+  if (!state.profile.dndUsed) fb.saveProfile(state.user.uid, { dndUsed: true }).catch(console.error);
 }
 // Dokunmatik: 0,4 sn basılı tutunca sürükleme başlar; önce kaydırılırsa normal kaydırma olur
 txListEl.addEventListener("touchstart", (e) => {
@@ -792,26 +847,31 @@ document.addEventListener("mouseup", () => dndEnd(false));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") dndEnd(true); });
 // Bırakmanın ardından gelen tıklama kaydı açmasın / grubu açıp kapatmasın
 document.addEventListener("click", (e) => {
-  if (Date.now() - dnd.justDropped < 400) { e.stopPropagation(); e.preventDefault(); }
+  if (performance.now() - dnd.justDropped < 400) { e.stopPropagation(); e.preventDefault(); }
 }, true);
-txListEl.addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-g-rename], button[data-g-delete]");
-  if (!b) return;
-  const groups = state.profile.txGroups || [];
-  let next;
-  if (b.dataset.gRename) {
-    const g = groups.find((x) => x.id === b.dataset.gRename);
-    const name = prompt("Grubun adı", g?.name || "")?.trim();
-    if (!name || !g) return;
-    next = groups.map((x) => (x === g ? { ...x, name: name.slice(0, 40), autoName: false } : x));
-  } else {
-    if (!confirm("Grup dağıtılsın mı? Kayıtlar silinmez, yalnızca gruplama kalkar.")) return;
-    next = groups.filter((x) => x.id !== b.dataset.gDelete);
-  }
-  state.profile.txGroups = next;
-  renderTxList();
-  await fb.saveProfile(state.user.uid, { txGroups: next });
-});
+
+/** Eski sürümdeki "gruplar" kategoriye dönüştürülür (iki ayrı sınıflandırma kalmasın) */
+let groupsBusy = false;
+async function migrateGroups() {
+  const groups = state.profile.txGroups;
+  if (groupsBusy || !groups?.length || !state.txLoaded || !state.categories.length || !state.profile.subcatsV1) return;
+  groupsBusy = true;
+  try {
+    let n = 0;
+    for (const g of groups) {
+      const txs = state.allTx.filter((t) => t.type === "expense" && !t.planned && G.groupFor(ins.textOf(t), [g]));
+      const catIds = new Set(txs.map((t) => t.categoryId));
+      if (!txs.length || catIds.size === 1) continue; // zaten tek kategoride
+      const roots = new Set(txs.map((t) => cat.rootId(t.categoryId)));
+      const root = roots.size === 1 ? [...roots][0] : "";
+      const parent = root && root !== cat.otherCat("expense") ? root : "";
+      const to = cat.catIdByName(g.name, "expense") || await createCategory(g.name, "expense", parent ? "" : "📁", parent);
+      for (const key of new Set(txs.map((t) => ins.merchantOf(t).key))) n += await moveMerchant(key, to, "expense");
+    }
+    await fb.saveProfile(state.user.uid, { txGroups: [] });
+    if (n) toast(`Kurduğun gruplar kategoriye dönüştürüldü (${n} kayıt). Artık tek sınıflandırma var: kategoriler.`);
+  } catch (e) { console.error(e); } finally { groupsBusy = false; }
+}
 $("#tx-list").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.group;
   if (k) e.target.open ? openGroups.add(k) : openGroups.delete(k);
