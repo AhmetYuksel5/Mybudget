@@ -396,7 +396,9 @@ export function setup(c) {
       })));
       if (pairs.length) await c.fb.setCategoryMany(uid, [...new Set(pairs)], cat.TRANSFER, "transfer");
       await Promise.all(toMatch.map((p) => {
-        const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, amount: p.amount, ...(p.account ? { account: p.account } : {}) };
+        // Tarih bankanınki olur (kayıt ekstredeki ayında kalsın); fişin tarihi ayrıca saklanır
+        const upd = { match: "both", bankNote: p.note.slice(0, 200), bankDate: p.date, date: p.date, amount: p.amount,
+          ...(p.match.date !== p.date ? { receiptDate: p.match.receiptDate || p.match.date } : {}), ...(p.account ? { account: p.account } : {}) };
         // Kullanıcı kategoriyi elle değiştirdiyse fişin bölünmesi kaldırılır
         if (p.changed) Object.assign(upd, p.work ? { type: cat.WORK, dir: "out", categoryId: cat.WORK, splits: c.fb.removeField() }
           : { categoryId: p.categoryId, splits: c.fb.removeField() });
@@ -471,8 +473,7 @@ export function setup(c) {
       const t = c.helpers.parseAmount($("#r-total").value);
       if (t > 0) receipt.total = t;
     }
-    const expCats = c.state.categories.filter((x) => x.type === "expense");
-    const opts = (sel) => expCats.map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.icon || "")} ${esc(x.name)}</option>`).join("") + c.helpers.newCatOption;
+    const opts = (sel) => cat.orderedCats("expense").map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(cat.catLabel(x))}</option>`).join("") + c.helpers.newCatOption;
     const m = cat.findBankFor({ total: receipt.total, date: receipt.date, store: receipt.chain || receipt.store });
     receipt.bank = m;
     if (receipt.useBank === undefined) receipt.useBank = !!m && !m.ambiguous;
@@ -556,7 +557,7 @@ export function setup(c) {
       const kind = work ? { type: cat.WORK, dir: "out", categoryId: cat.WORK } : null;
       if (bank && work) {
         await c.fb.updateTransaction(uid, bank.id, { ...kind, store: chain, items, splits: c.fb.removeField(),
-          match: "both", bankNote: bank.bankNote || bank.note, bankDate: bank.date, date });
+          match: "both", bankNote: bank.bankNote || bank.note, bankDate: bank.date, receiptDate: date });
         toast("İş harcaması banka kaydıyla eşleşti");
       } else if (work) {
         await c.fb.addTransaction(uid, { ...kind, amount: total, currency: "TRY", date, note: store ? `${store} fişi` : "Fiş",
@@ -566,7 +567,7 @@ export function setup(c) {
         // Banka kaydı tutarın kaynağıdır; fiş mağazayı, ürünleri ve kategori dağılımını ekler
         await c.fb.updateTransaction(uid, bank.id, {
           store: chain, items, categoryId: mainCat, splits: splits || c.fb.removeField(),
-          match: "both", bankNote: bank.bankNote || bank.note, bankDate: bank.date, date,
+          match: "both", bankNote: bank.bankNote || bank.note, bankDate: bank.date, receiptDate: date,
         });
         toast("Fiş banka kaydıyla eşleşti");
       } else {

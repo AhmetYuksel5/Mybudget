@@ -221,6 +221,7 @@ fb.watchAuth(async (user) => {
     migrateCash();
     migrateSubs();
     migrateGroups();
+    migrateMatchDates();
     fillSettings();
     subscribeMonth();
   }));
@@ -229,6 +230,7 @@ fb.watchAuth(async (user) => {
     migrateCash();
     migrateSubs();
     migrateGroups();
+    migrateMatchDates();
     render();
   }));
   $("#an-ai-out").innerHTML = "";
@@ -244,6 +246,7 @@ fb.watchAuth(async (user) => {
     migrateCash();
     migrateSubs();
     migrateGroups();
+    migrateMatchDates();
     cat.bootstrapRules();
     render();
   }));
@@ -268,6 +271,23 @@ async function migrateCash() {
       await fb.saveProfile(state.user.uid, { cashMigrated: true });
     }
   } catch (e) { console.error(e); } finally { cashBusy = false; }
+}
+
+/** Fişle eşleşen banka kayıtları eskiden fişin tarihine taşınıyordu (başka aya kayıp "kayboluyordu");
+ *  tarih yeniden bankanın tarihine alınır, fişin tarihi receiptDate olarak saklanır. */
+let matchDateBusy = false;
+async function migrateMatchDates() {
+  // Bir kez çalışır: sonradan elle değiştirilen tarihlere dokunulmaz
+  if (matchDateBusy || !state.user || !state.profileLoaded || !state.txLoaded || state.profile.matchDateV1) return;
+  matchDateBusy = true;
+  try {
+    const bad = state.allTx.filter((t) => t.match === "both" && t.bankDate && t.date !== t.bankDate);
+    await fb.saveProfile(state.user.uid, { matchDateV1: true });
+    if (!bad.length) return;
+    await Promise.all(bad.map((t) => fb.updateTransaction(state.user.uid, t.id, { date: t.bankDate, receiptDate: t.receiptDate || t.date })));
+    const months = [...new Set(bad.map((t) => new Date(t.bankDate + "T12:00").toLocaleDateString("tr-TR", { month: "long", year: "numeric" })))].join(", ");
+    toast(`Fişle eşleşen ${bad.length} işlem banka tarihine geri alındı (${months})`);
+  } catch (e) { console.error(e); } finally { matchDateBusy = false; }
 }
 
 /** Büyük kategoriler bir kez alt kategorilere ayrılır; mevcut kayıtlar işyerine göre uygun alt kategoriye taşınır */
@@ -1383,7 +1403,7 @@ function openTx(tx = null, opts = {}) {
     members.map((m) => `<option ${m === tx?.member ? "selected" : ""}>${esc(m)}</option>`).join("");
   const items = tx?.items || [];
   const splitInfo = tx?.splits?.length ? `<p class="small"><b>Kategorilere dağılım:</b> ${tx.splits.map((p) => { const k = catById(p.categoryId); return `${esc(k.icon || "")} ${esc(k.name)} ${esc(money(p.amount, tx.currency || "TRY"))}`; }).join(" · ")}<br><small class="muted">Kategoriyi değiştirirsen tamamı seçtiğin kategoriye geçer.</small></p>` : "";
-  const matchInfo = tx?.match === "both" ? `<p class="small">🏦🧾 Banka ve fiş eşleşti${tx.bankNote ? `: ${esc(tx.bankNote)}` : ""}${tx.bankDate ? ` · ${esc(fmtDate(tx.bankDate))}` : ""}</p>`
+  const matchInfo = tx?.match === "both" ? `<p class="small">🏦🧾 Banka ve fiş eşleşti${tx.bankNote ? `: ${esc(tx.bankNote)}` : ""}${tx.bankDate ? ` · ${esc(fmtDate(tx.bankDate))}` : ""}${tx.receiptDate && tx.receiptDate !== tx.date ? ` · fiş tarihi ${esc(fmtDate(tx.receiptDate))}` : ""}</p>`
     : tx?.source === "receipt" ? `<p class="small muted">Yalnızca fiş var; ekstre yüklenince bankayla eşleşir. Eşleşmezse nakit harcamadır.</p>`
     : tx?.source === "import" ? `<p class="small muted">🏦 ${esc(tx.account || "Ekstre")}${tx.bankNote ? ` · ${esc(tx.bankNote)}` : ""}</p>` : "";
   // Transferin diğer hesaptaki karşılığı
