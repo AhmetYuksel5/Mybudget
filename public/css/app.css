@@ -355,3 +355,4 @@ dialog input[type=file] { margin: .5rem 0; }
 .kit-table td small { font-weight: 400; }
 #an-kitchen h4 { margin: .8rem 0 .3rem; }
 #kit-more { margin-top: .5rem; }
+.mf-link { font-size: .8rem; text-decoration: none; color: #0f766e; font-weight: 500; }

@@ -248,7 +248,10 @@ function renderKitchen(k) {
     const u = UNIT[p.kind];
     const cheaper = p.best && p.best.price < p.avg * 0.97;
     const brand = p.brands.length > 1 ? ` · en uygun marka <b>${esc(p.brands[0].brand)}</b> ${p2(p.brands[0].price)} ₺/${u}` : "";
-    return `<tr><td class="desc"><b>${esc(p.name)}</b><br><small class="muted">${p.count} alım · son: ${esc(p.last.store)}${brand}</small></td>
+    // Güncel market fiyatları: yalnızca bağlantı (veri çekilmez; marketfiyati.org.tr kullanım şartları gereği)
+    const mf = `https://marketfiyati.org.tr/ara?q=${encodeURIComponent(p.name)}`;
+    return `<tr><td class="desc"><b>${esc(p.name)}</b><br><small class="muted">${p.count} alım · son: ${esc(p.last.store)}${brand}</small>
+      <br><a class="mf-link" href="${esc(mf)}" target="_blank" rel="noopener noreferrer">🔎 Güncel market fiyatları</a></td>
       <td class="num">${p2(p.avg)}<small class="muted"> ₺/${u}</small></td>
       <td class="num">${cheaper ? `<b class="in">${p2(p.best.price)}</b><br><small class="muted">${esc(p.best.store)}</small>` : p.seen > 1 ? '<small class="muted">zaten en uygun</small>' : '<small class="muted">tek fiyat</small>'}</td>
       <td class="num">${p.saving >= 1 ? `<b class="in">−${esc(money(p.saving, undefined, 0))}</b>` : ""}</td></tr>`;
@@ -256,7 +259,7 @@ function renderKitchen(k) {
   box.innerHTML = head + stores + `<h4>Ürünlerin birim fiyatı</h4><div class="table-wrap"><table class="ledger kit-table">
       <tr><th>Ürün</th><th class="num">Ödediğin</th><th class="num">En uygun</th><th class="num">Fark</th></tr>${rows}</table></div>`
     + (k.products.length > 12 ? `<button class="btn small" type="button" id="kit-more">${kitchenView.all ? "Daha az göster" : `Tüm ürünler (${k.products.length})`}</button>` : "")
-    + `<p class="muted small">Fiyatlar kendi fişlerinden; zam etkisi olmasın diye yalnızca birbirine yakın (±2 ay) tarihli fiyatlar karşılaştırılır. Farklı boyutlar kilo/litre başına çevrilir.</p>`;
+    + `<p class="muted small">Fiyatlar kendi fişlerinden; zam etkisi olmasın diye yalnızca birbirine yakın (±2 ay) tarihli fiyatlar karşılaştırılır. Farklı boyutlar kilo/litre başına çevrilir. "Güncel market fiyatları" bağlantısı TÜBİTAK BİLGEM'in marketfiyati.org.tr sitesini açar.</p>`;
   $("#kit-more")?.addEventListener("click", () => { kitchenView.all = !kitchenView.all; renderKitchen(k); });
 }
 
