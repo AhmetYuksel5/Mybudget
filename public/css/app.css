@@ -224,7 +224,7 @@ dialog input[type=file] { margin: .5rem 0; }
 /* Analiz */
 .an-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .an-head select { width: auto; }
-.trend { display: flex; align-items: flex-end; gap: 2px; height: 150px; padding-top: 1.2rem; border-bottom: 1px solid var(--border); position: relative; }
+.trend { display: flex; align-items: flex-end; gap: 2px; height: 100px; padding-top: 1.2rem; border-bottom: 1px solid var(--border); position: relative; }
 .trend .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; position: relative; cursor: pointer; }
 .trend .col i { display: block; width: 70%; max-width: 26px; background: var(--primary); border-radius: 4px 4px 0 0; min-height: 2px; opacity: .55; }
 .trend .col.sel i { opacity: 1; }
@@ -356,3 +356,21 @@ dialog input[type=file] { margin: .5rem 0; }
 #an-kitchen h4 { margin: .8rem 0 .3rem; }
 #kit-more { margin-top: .5rem; }
 .mf-link { font-size: .8rem; text-decoration: none; color: #0f766e; font-weight: 500; }
+
+/* Analiz: kutucuklar + pencere */
+.an-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-bottom: .75rem; }
+.an-tile { display: flex; align-items: center; gap: .55rem; text-align: left; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: .7rem .65rem; font: inherit; color: inherit; cursor: pointer; min-height: 64px; }
+.an-tile:active { transform: scale(.98); }
+.an-tile:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+.tile-ic { font-size: 1.35rem; flex: none; }
+.tile-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tile-txt b { font-size: .9rem; line-height: 1.2; }
+.tile-sum { color: var(--muted); font-size: .75rem; line-height: 1.25; margin-top: .15rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tile-chev { color: var(--muted); font-size: 1.2rem; flex: none; }
+#an-modal { padding: 0; }
+#an-modal[open] { display: flex; flex-direction: column; }
+.an-modal-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .8rem 1rem; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); }
+.an-modal-head h3 { margin: 0; font-size: 1.05rem; }
+.an-modal-body { padding: .8rem 1rem 1.2rem; overflow: auto; }
+@media (min-width: 900px) { .an-tiles { grid-template-columns: repeat(3, 1fr); } }

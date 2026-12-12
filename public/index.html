@@ -255,68 +255,61 @@
         </div>
 
         <div class="card">
-          <h3>🤖 Tasarruf stratejisi</h3>
-          <p class="muted small">Seçili dönemin özetini (kategori, işyeri, ürün ve fiyat bilgileri) yapay zekaya gönderir; sana özel öneriler çıkarır.</p>
-          <button class="btn btn-primary" id="an-ai" type="button">Analiz et ve strateji öner</button>
-          <div id="an-ai-out"></div>
-        </div>
-
-        <div class="card">
           <h3>Aylık gider trendi</h3>
           <div id="an-trend" class="trend" role="img" aria-label="Son 12 ayın aylık gider toplamları"></div>
         </div>
-
-        <div class="card">
-          <h3>Kategoriler <small class="muted">· önceki döneme göre</small></h3>
+        <div class="an-tiles">
+          <button type="button" class="an-tile" data-tile="ai"><span class="tile-ic">🤖</span><span class="tile-txt"><b>Tasarruf stratejisi</b><small class="tile-sum" data-sum="ai">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="cats"><span class="tile-ic">📊</span><span class="tile-txt"><b>Kategoriler</b><small class="tile-sum" data-sum="cats">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="merchants"><span class="tile-ic">🏪</span><span class="tile-txt"><b>En çok harcanan yerler</b><small class="tile-sum" data-sum="merchants">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="subs"><span class="tile-ic">🔁</span><span class="tile-txt"><b>Abonelik ve düzenli ödemeler</b><small class="tile-sum" data-sum="subs">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="kitchen"><span class="tile-ic">🧺</span><span class="tile-txt"><b>Mutfak: birim fiyat</b><small class="tile-sum" data-sum="kitchen">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="basket"><span class="tile-ic">🧾</span><span class="tile-txt"><b>Market sepeti</b><small class="tile-sum" data-sum="basket">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="products"><span class="tile-ic">🥫</span><span class="tile-txt"><b>Ürün bazında harcama</b><small class="tile-sum" data-sum="products">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="ripoff"><span class="tile-ic">⚠️</span><span class="tile-txt"><b>Daha ucuza aldığın yer</b><small class="tile-sum" data-sum="ripoff">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="prices"><span class="tile-ic">📈</span><span class="tile-txt"><b>Fiyat takibi</b><small class="tile-sum" data-sum="prices">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="budget"><span class="tile-ic">🎯</span><span class="tile-txt"><b>Aylık bütçe limitleri</b><small class="tile-sum" data-sum="budget">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+          <button type="button" class="an-tile" data-tile="catmgmt"><span class="tile-ic">🗂️</span><span class="tile-txt"><b>Kategorileri düzenle</b><small class="tile-sum" data-sum="catmgmt">…</small></span><span class="tile-chev" aria-hidden="true">›</span></button>
+        </div>
+        <div class="tile-bodies" hidden>
+          <section data-body="ai" data-title="🤖 Tasarruf stratejisi">
+          <p class="muted small">Seçili dönemin özetini (kategori, işyeri, ürün ve fiyat bilgileri) yapay zekaya gönderir; sana özel öneriler çıkarır.</p>
+          <button class="btn btn-primary" id="an-ai" type="button">Analiz et ve strateji öner</button>
+          <div id="an-ai-out"></div>
+          </section>
+          <section data-body="cats" data-title="📊 Kategoriler">
           <div id="an-cats"></div>
-        </div>
-
-        <div class="card">
-          <h3>En çok harcanan yerler</h3>
+          </section>
+          <section data-body="merchants" data-title="🏪 En çok harcanan yerler">
           <div id="an-merchants"></div>
-        </div>
-
-        <div class="card">
-          <h3>Abonelik ve düzenli ödemeler</h3>
+          </section>
+          <section data-body="subs" data-title="🔁 Abonelik ve düzenli ödemeler">
           <p class="muted small">Ekstrelerde her ay tekrar eden harcamalar.</p>
           <div id="an-subs"></div>
-        </div>
-
-        <div class="card">
-          <h3>🧺 Mutfak: birim fiyat ve en uygun yer</h3>
+          </section>
+          <section data-body="kitchen" data-title="🧺 Mutfak: birim fiyat">
           <div id="an-kitchen"></div>
-        </div>
-
-        <div class="card">
-          <h3>🧾 Market sepeti (fişlerden)</h3>
+          </section>
+          <section data-body="basket" data-title="🧾 Market sepeti">
           <p class="muted small" id="an-basket-note"></p>
           <div id="an-groups"></div>
-        </div>
-
-        <div class="card">
-          <h3>Ürün bazında harcama</h3>
+          </section>
+          <section data-body="products" data-title="🥫 Ürün bazında harcama">
           <div id="an-products"></div>
-        </div>
-
-        <div class="card">
-          <h3>⚠️ Daha ucuza aldığın yer var</h3>
+          </section>
+          <section data-body="ripoff" data-title="⚠️ Daha ucuza aldığın yer">
           <p class="muted small">Aynı ürünü başka bir alışverişte belirgin şekilde daha ucuza almışsın.</p>
           <div id="an-ripoff"></div>
-        </div>
-
-        <div class="card">
-          <h3>Fiyat takibi</h3>
+          </section>
+          <section data-body="prices" data-title="📈 Fiyat takibi">
           <p class="muted small">Birden fazla kez aldığın ürünlerin ilk ve son birim fiyatı.</p>
           <div class="table-wrap"><table class="ledger" id="an-prices"></table></div>
-        </div>
-
-        <div class="card">
-          <h3>Aylık bütçe limitleri</h3>
+          </section>
+          <section data-body="budget" data-title="🎯 Aylık bütçe limitleri">
           <p class="muted small">Her gider kategorisi için aylık limit belirle. 0 = limit yok.</p>
           <div id="budget-list"></div>
-        </div>
-        <div class="card">
-          <h3>Kategoriler</h3>
+          </section>
+          <section data-body="catmgmt" data-title="🗂️ Kategorileri düzenle">
           <div id="cat-list"></div>
           <form id="cat-form" class="inline-form">
             <input name="icon" maxlength="4" placeholder="🙂" class="icon-input" aria-label="Simge" />
@@ -328,6 +321,7 @@
             <select name="parent" aria-label="Üst kategori"><option value="">Ana kategori</option></select>
             <button class="btn btn-primary btn-sm" type="submit">Ekle</button>
           </form>
+          </section>
         </div>
       </div>
 
@@ -523,6 +517,12 @@
         <button type="button" class="btn btn-primary" id="import-save" disabled>İçe aktar</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Analiz ayrıntısı -->
+  <dialog id="an-modal" class="wide" aria-labelledby="an-modal-title">
+    <div class="an-modal-head"><h3 id="an-modal-title"></h3><button type="button" class="btn small" id="an-modal-close" aria-label="Kapat">✕</button></div>
+    <div class="an-modal-body"></div>
   </dialog>
 
   <!-- Fiş tarama -->

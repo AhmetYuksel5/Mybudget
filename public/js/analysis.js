@@ -201,6 +201,7 @@ export function render() {
     : empty("Henüz tespit edilen abonelik yok (en az 3 aylık ekstre gerekir).");
 
   renderKitchen(d.kitchen);
+  tileSums(d);
 
   $("#an-basket-note").textContent = d.receiptCount
     ? `${d.receiptCount} fiş · toplam ${money(d.receiptTotal, undefined, 0)} · fiş başına ort. ${money(d.receiptTotal / d.receiptCount, undefined, 0)}`
@@ -222,6 +223,22 @@ export function render() {
       d.prices.slice(0, 25).map((p) => `<tr><td class="desc">${esc(p.name)}</td><td class="num">${num(p.first.up)}</td><td class="num">${num(p.last.up)}</td>
         <td class="num ${p.change > 0 ? "out" : "in"}">${p.change > 0 ? "+" : ""}${(p.change * 100).toFixed(0)}%</td><td>${esc(p.cheapest.store)}</td></tr>`).join("")
     : `<tr><td class="muted">Aynı ürünü en az iki kez aldığında fiyatı takip edilir.</td></tr>`;
+}
+
+// ---------- Kutucuk özetleri (tek satır) ----------
+function tileSums(d) {
+  const { money } = ctx.helpers;
+  const set = (k, t) => { const el = document.querySelector(`[data-sum="${k}"]`); if (el) el.textContent = t; };
+  const m0 = (x) => money(x, undefined, 0);
+  set("ai", document.querySelector("#an-ai-out")?.textContent.trim() ? "Son rapor hazır · yenile" : "Sana özel öneriler için dokun");
+  set("cats", d.cats.length ? `${d.cats[0].icon || ""} ${d.cats[0].name} ${m0(d.cats[0].value)} · %${Math.round((d.cats[0].value / d.expense) * 100)}` : "Gider yok");
+  set("merchants", d.merchants.length ? `${d.merchants[0].name} · ${m0(d.merchants[0].value)}` : "Ekstre yükleyince görünür");
+  set("subs", d.subs.length ? `${d.subs.length} ödeme · ~${m0(d.subs.reduce((a, x) => a + x.avg, 0))}/ay` : "Henüz tespit yok");
+  set("kitchen", d.kitchen.products.length ? `${m0(d.kitchen.spend)}${d.kitchen.saving >= 1 ? ` · en uygun yerden −${m0(d.kitchen.saving)}` : ""}` : "Fiş taratınca çıkar");
+  set("basket", d.receiptCount ? `${d.receiptCount} fiş · ${m0(d.receiptTotal)}` : "Fiş yok");
+  set("products", d.products.length ? `En çok: ${d.products[0].name} ${m0(d.products[0].value)}` : "Fiş yok");
+  set("ripoff", d.ripoffs.length ? `Fazladan ${m0(d.ripoffs.reduce((a, r) => a + r.extra, 0))} · ${d.ripoffs.length} alım` : "Şimdilik yok");
+  set("prices", d.prices.length ? `${d.prices.length} ürün takipte` : "Aynı ürün 2 kez alınınca");
 }
 
 // ---------- Mutfak alışverişi ----------
@@ -251,7 +268,7 @@ function renderKitchen(k) {
     // Güncel market fiyatları: yalnızca bağlantı (veri çekilmez; marketfiyati.org.tr kullanım şartları gereği)
     const mf = `https://marketfiyati.org.tr/ara?q=${encodeURIComponent(p.name)}`;
     return `<tr><td class="desc"><b>${esc(p.name)}</b><br><small class="muted">${p.count} alım · son: ${esc(p.last.store)}${brand}</small>
-      <br><a class="mf-link" href="${esc(mf)}" target="_blank" rel="noopener noreferrer">🔎 Güncel market fiyatları</a></td>
+      <br><a class="mf-link" href="${esc(mf)}" target="_blank" rel="noopener noreferrer">🔎 Güncel fiyatlar</a></td>
       <td class="num">${p2(p.avg)}<small class="muted"> ₺/${u}</small></td>
       <td class="num">${cheaper ? `<b class="in">${p2(p.best.price)}</b><br><small class="muted">${esc(p.best.store)}</small>` : p.seen > 1 ? '<small class="muted">zaten en uygun</small>' : '<small class="muted">tek fiyat</small>'}</td>
       <td class="num">${p.saving >= 1 ? `<b class="in">−${esc(money(p.saving, undefined, 0))}</b>` : ""}</td></tr>`;
@@ -259,7 +276,7 @@ function renderKitchen(k) {
   box.innerHTML = head + stores + `<h4>Ürünlerin birim fiyatı</h4><div class="table-wrap"><table class="ledger kit-table">
       <tr><th>Ürün</th><th class="num">Ödediğin</th><th class="num">En uygun</th><th class="num">Fark</th></tr>${rows}</table></div>`
     + (k.products.length > 12 ? `<button class="btn small" type="button" id="kit-more">${kitchenView.all ? "Daha az göster" : `Tüm ürünler (${k.products.length})`}</button>` : "")
-    + `<p class="muted small">Fiyatlar kendi fişlerinden; zam etkisi olmasın diye yalnızca birbirine yakın (±2 ay) tarihli fiyatlar karşılaştırılır. Farklı boyutlar kilo/litre başına çevrilir. "Güncel market fiyatları" bağlantısı TÜBİTAK BİLGEM'in marketfiyati.org.tr sitesini açar.</p>`;
+    + `<p class="muted small">Fiyatlar kendi fişlerinden; zam etkisi olmasın diye yalnızca birbirine yakın (±2 ay) tarihli fiyatlar karşılaştırılır. Farklı boyutlar kilo/litre başına çevrilir. "Güncel fiyatlar" bağlantısı TÜBİTAK BİLGEM'in marketfiyati.org.tr sitesini açar.</p>`;
   $("#kit-more")?.addEventListener("click", () => { kitchenView.all = !kitchenView.all; renderKitchen(k); });
 }
 
@@ -302,6 +319,7 @@ async function runAI() {
       ${total ? `<p class="headline">Toplam potansiyel: ≈ ${esc(money(total, undefined, 0))}/ay · ${esc(money(total * 12, undefined, 0))}/yıl</p>` : ""}
       <p class="muted small">${esc(new Date().toLocaleString("tr-TR"))} · ${esc(summary.period)}</p></div>`;
     $("#an-ai-out").innerHTML = html;
+    { const el = document.querySelector(`[data-sum="ai"]`); if (el) el.textContent = "Son rapor hazır · yenile"; }
     try { localStorage.setItem(`ai-report-${ctx.state.user.uid}`, html); } catch {}
   } catch (err) {
     console.error(err);

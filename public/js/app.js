@@ -1108,6 +1108,7 @@ $("#search").addEventListener("input", renderTxList);
 $("#type-filter").addEventListener("change", renderTxList);
 
 function renderBudget() {
+  queueMicrotask(budgetSum);
   const spent = {};
   state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) =>
     cat.txParts(t).forEach((p) => { const r = cat.rootId(p.categoryId); spent[r] = (spent[r] || 0) + conv(p.amount, t.currency); }));
@@ -1130,6 +1131,35 @@ function renderBudget() {
   }).join("");
 }
 
+/** Analiz kutucuğunun tek satırlık özeti */
+function setTileSum(key, text) { const el = document.querySelector(`[data-sum="${key}"]`); if (el) el.textContent = text; }
+function budgetSum() {
+  const lim = state.categories.filter((c) => c.type === "expense" && c.budget > 0);
+  if (!lim.length) return setTileSum("budget", "Limit yok · koymak için dokun");
+  const spent = {};
+  state.transactions.filter((t) => t.type === "expense" && !t.planned).forEach((t) =>
+    cat.txParts(t).forEach((p) => { const r = cat.rootId(p.categoryId); spent[r] = (spent[r] || 0) + conv(p.amount, t.currency); }));
+  const over = lim.filter((c) => (spent[c.id] || 0) > c.budget).length;
+  setTileSum("budget", `${lim.length} limit${over ? ` · ⚠️ ${over} aşıldı` : " · hepsi limit içinde"}`);
+}
+
+// ---------- Analiz: kutucuk → pencere ----------
+const anModal = $("#an-modal");
+let anOpen = null; // pencerede gösterilen bölüm
+function openTile(key) {
+  const sec = document.querySelector(`.tile-bodies [data-body="${key}"], #an-modal [data-body="${key}"]`);
+  if (!sec) return;
+  $("#an-modal-title").textContent = sec.dataset.title;
+  anModal.querySelector(".an-modal-body").replaceChildren(sec);
+  anOpen = sec;
+  anModal.showModal();
+  anModal.querySelector(".an-modal-body").scrollTop = 0;
+}
+anModal.addEventListener("close", () => { if (anOpen) document.querySelector(".tile-bodies").appendChild(anOpen); anOpen = null; });
+$("#an-modal-close").addEventListener("click", () => anModal.close());
+anModal.addEventListener("click", (e) => { if (e.target === anModal) anModal.close(); }); // dışına dokununca kapanır
+document.querySelector(".an-tiles").addEventListener("click", (e) => { const t = e.target.closest("[data-tile]"); if (t) openTile(t.dataset.tile); });
+
 $("#budget-list").addEventListener("change", async (e) => {
   const id = e.target.dataset.budget;
   if (!id) return;
@@ -1150,6 +1180,8 @@ function renderCategories() {
     }).join("")}</div>`;
   };
   $("#cat-list").innerHTML = group("expense", "Gider") + group("income", "Gelir");
+  const roots = state.categories.filter((c) => cat.rootId(c.id) === c.id).length;
+  setTileSum("catmgmt", `${roots} ana · ${state.categories.length - roots} alt kategori`);
   // Yeni kategori formunda üst kategori seçimi (türe göre)
   const pf = $("#cat-form [name=parent]");
   if (pf) {
