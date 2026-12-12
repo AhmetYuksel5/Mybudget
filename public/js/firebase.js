@@ -27,7 +27,15 @@ async function loadConfig() {
   return res.json();
 }
 
-const config = await loadConfig();
+const isStandalone = () =>
+  window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+const config = { ...(await loadConfig()) };
+// Ana ekrana eklenmiş uygulamada (özellikle iPhone/iPad Safari) Google girişi yönlendirmeyle yapılır. Giriş sayfası
+// başka bir alan adında (firebaseapp.com) olursa Safari giriş bilgisini uygulamaya geri vermez ve giriş ekranına
+// dönülür. Bu yüzden Firebase Hosting'de çalışırken giriş, uygulamanın kendi adresi üzerinden yapılır.
+// (Google Cloud > Kimlik bilgileri > OAuth istemcisinde https://<adres>/__/auth/handler yönlendirmesi izinli olmalı.)
+if (!useEmulator && isStandalone() && /\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) config.authDomain = location.host;
 export const app = initializeApp(config);
 
 // App Check: yapay zeka (AI Logic) istekleri yalnızca bu uygulamadan gelirse kabul edilir.
@@ -61,11 +69,10 @@ if (useEmulator) connectFirestoreEmulator(db, location.hostname, 8080);
 export { db };
 
 // ---------- Kimlik doğrulama ----------
-const isStandalone = () =>
-  window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 
 export function watchAuth(cb) {
-  getRedirectResult(auth).catch(() => {});
+  // Yönlendirmeli girişten dönüşte hata olursa (ör. izinli olmayan adres) kullanıcıya gösterilebilsin
+  getRedirectResult(auth).catch((e) => { console.error("Google girişi tamamlanamadı", e); window.dispatchEvent(new CustomEvent("auth-redirect-error", { detail: e })); });
   return onAuthStateChanged(auth, cb);
 }
 

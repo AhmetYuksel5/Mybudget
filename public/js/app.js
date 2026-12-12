@@ -131,6 +131,7 @@ const AUTH_ERRORS = {
   "auth/unauthorized-domain": "Bu alan adı Firebase'de yetkili değil (Authentication > Settings > Authorized domains).",
   "auth/operation-not-allowed": "Bu giriş yöntemi Firebase Console'da etkin değil.",
 };
+window.addEventListener("auth-redirect-error", (e) => { const el = $("#auth-error"); if (el) el.textContent = "Google girişi tamamlanamadı: " + authMsg(e.detail); });
 const authMsg = (e) => AUTH_ERRORS[e?.code] || e?.message || "Bir hata oluştu.";
 
 // ---------- Giriş ekranı ----------
