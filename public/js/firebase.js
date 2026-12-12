@@ -256,6 +256,7 @@ const DEFAULT_CATEGORIES = [
   { name: "Giyim", type: "expense", icon: "👕", color: "#ec4899" },
   { name: "Eğlence", type: "expense", icon: "🎉", color: "#f97316" },
   { name: "Nakit", type: "expense", icon: "💵", color: "#84cc16" },
+  { name: "Kredi", type: "expense", icon: "🏦", color: "#0369a1" },
   { name: "Diğer", type: "expense", icon: "📦", color: "#64748b" },
   { name: "Maaş", type: "income", icon: "💼", color: "#16a34a" },
   { name: "Ek Gelir", type: "income", icon: "💰", color: "#0d9488" },

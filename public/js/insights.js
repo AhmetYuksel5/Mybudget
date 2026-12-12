@@ -107,12 +107,15 @@ export function summary() {
     const left = income - expense + plannedIn - plannedOut;
     daily = { left, days, perDay: left / days, plannedOut, plannedIn, horizon, nextName: nextInc?.note || "" };
   }
+  const loanIn = sum(state.allTx.filter((t) => !t.planned && t.type === "loan" && t.date >= r.start && t.date <= r.end));
+  // Kredi parası "harcanabilir" sayılmaz: günlük tutar yalnızca gelirden hesaplanır
   const cash = sum(exp.filter((t) => ctx.helpers.catById(t.categoryId).name === "Nakit"));
-  return { cash, month, income, expense, prevExp, top, rise, biggest, fixed, variable: expense - fixed, daily, count: exp.length };
+  return { loanIn, cash, month, income, expense, prevExp, top, rise, biggest, fixed, variable: expense - fixed, daily, count: exp.length };
 }
 
 // ---------- Bakılacaklar ----------
 const LABEL = {
+  loanincome: "Kredi gelir sayılmış olabilir", loanplan: "Kredinin ödeme planı girilmedi",
   uncat: "Kategorisi belli değil", large: "Olağandışı büyük harcama", dup: "Olası çift çekim",
   subnew: "Yeni düzenli ödeme olabilir", subup: "Düzenli ödemenin tutarı arttı",
 };
@@ -164,7 +167,11 @@ export function reviewQueue(month = ctx.state.month) {
   list.filter((t) => !t.splits?.length && (otherIds.has(t.categoryId) || !state.categories.some((c) => c.id === t.categoryId)))
     .forEach((t) => push("uncat", t, t.bankNote || t.note || ""));
 
-  const order = { dup: 0, large: 1, subup: 2, subnew: 3, uncat: 4 };
+  // Kredi: gelir olarak kaydedilmiş kredi girişi ya da ödeme planı olmayan kredi
+  state.allTx.filter((t) => t.type === "loan" && !t.loan && !t.reviewed).forEach((t) => push("loanplan", t, "Taksitler plana eklensin ki aylık yükün görünsün"));
+  list.filter((t) => t.type === "income" && (/kredi/i.test(catById(t.categoryId).name) || ctx.cat?.isLoanText(t.bankNote || t.note)))
+    .forEach((t) => push("loanincome", t, "Kredi borçtur, gelir değildir: taksitleriyle birlikte kaydedelim"));
+  const order = { loanincome: -2, loanplan: -1, dup: 0, large: 1, subup: 2, subnew: 3, uncat: 4 };
   return out.sort((a, b) => order[a.kind] - order[b.kind] || b.tx.date.localeCompare(a.tx.date));
 }
 

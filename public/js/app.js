@@ -90,7 +90,8 @@ function conv(amount, cur = "TRY") {
   return r ? tl / r : 0;
 }
 // Transfer (kart borcu ödemesi, hesaplar arası, nakit çekim) bakiyeyi değiştirmez: para yalnızca yer değiştirir
-const signed = (t) => (t.type === "transfer" || t.type === "work" ? 0 : t.type === "income" ? 1 : -1) * conv(t.amount, t.currency);
+// Kredi girişi gelir değildir ama para hesaba girer: bakiyeyi artırır
+const signed = (t) => (t.type === "transfer" || t.type === "work" ? 0 : t.type === "income" || t.type === "loan" ? 1 : -1) * conv(t.amount, t.currency);
 const daysIn = (month) => { const [y, m] = month.split("-").map(Number); return new Date(y, m, 0).getDate(); };
 function parseAmount(v) {
   // "1.234,56" veya "1234.56" ya da "1234,5" kabul et
@@ -113,7 +114,8 @@ function toast(msg) {
 }
 const TRANSFER_CAT = { id: "transfer", name: "Transfer", icon: "↔", color: "#64748b" };
 const WORK_CAT = { id: "work", name: "İş (hesaba katılmaz)", icon: "💼", color: "#78716c" };
-const catById = (id) => (id === "transfer" ? TRANSFER_CAT : id === "work" ? WORK_CAT : state.categories.find((c) => c.id === id)) || { name: "Silinmiş kategori", icon: "❔", color: "#94a3b8" };
+const LOAN_CAT = { id: "loan", name: "Kredi (borç)", icon: "🏦", color: "#0369a1" };
+const catById = (id) => (id === "transfer" ? TRANSFER_CAT : id === "work" ? WORK_CAT : id === "loan" ? LOAN_CAT : state.categories.find((c) => c.id === id)) || { name: "Silinmiş kategori", icon: "❔", color: "#94a3b8" };
 
 const AUTH_ERRORS = {
   "auth/invalid-email": "Geçersiz e-posta adresi.",
@@ -483,6 +485,7 @@ function render() {
   renderBreakdown(expense);
   renderMembers(expense);
   renderWork();
+  renderLoans();
   $("#recent-list").innerHTML = state.transactions.filter((t) => !t.planned).slice(0, 5).map(txItem).join("") || emptyLi("Bu ay henüz işlem yok. + ile ekle.");
   renderTxList();
   renderBudget();
@@ -500,6 +503,7 @@ function matchTag(t) {
   if (t.match === "both") return '<span class="tag ok">banka+fiş</span>';
   if (t.source === "receipt") return '<span class="tag">sadece fiş</span>';
   if (t.type === "work") return `<span class="tag">💼 iş ${t.dir === "in" ? "avansı" : "harcaması"}</span>`;
+  if (t.type === "loan") return `<span class="tag">🏦 kredi · gelir değil${t.loan ? ` · ${t.loan.n} taksit` : " · plan yok"}</span>`;
   if (t.type === "transfer") return `<span class="tag">transfer${t.account ? " · " + esc(t.account) : ""}</span>`;
   if (t.source === "import") return `<span class="tag">${esc(t.account || "ekstre")}</span>`;
   return "";
@@ -508,6 +512,7 @@ function matchTag(t) {
 /** Listede görünen ad: fiş mağazası, ekstre için kısaltılmış işyeri adı ("MIGROS TICARET A.S. 4512…" -> "Migros") */
 function txName(t) {
   if (t.store) return t.store;
+  if (t.type === "loan" && t.note && t.source !== "import") return t.note;
   if (t.source === "import" || t.bankNote) return fb.shortName(t.bankNote || t.note) || t.note;
   return "";
 }
@@ -515,7 +520,7 @@ function txName(t) {
 function txItem(t) {
   const c = catById(t.categoryId);
   const name = txName(t);
-  const sign = t.type === "income" || (t.type === "work" && t.dir === "in") ? "+" : t.type === "transfer" ? "↔ " : "−";
+  const sign = t.type === "income" || t.type === "loan" || (t.type === "work" && t.dir === "in") ? "+" : t.type === "transfer" ? "↔ " : "−";
   return `<li class="tx" data-id="${esc(t.id)}">
     <span class="tx-icon" style="background:${esc(c.color)}22">${esc(c.icon || "•")}</span>
     <span class="tx-main"><strong>${esc(name || c.name)}${t.planned ? '<span class="tag">plan</span>' : ""}${matchTag(t)}${t.inst ? `<span class="tag">taksit ${t.inst.n}/${t.inst.of}</span>` : ""}${t.splits?.length ? '<span class="tag">bölünmüş</span>' : ""}</strong>
@@ -560,6 +565,35 @@ function renderWork() {
     <tr><td><b>${left >= 0 ? "Elde kalan (iade / sonraki işe)" : "Cepten konan (şirketten alacak)"}</b></td><td></td><td class="num"><b>${esc(money(Math.abs(left)))}</b></td></tr>
   </table>`;
 }
+
+/** Krediler: ödenen/kalan taksit, kalan borç, sonraki taksit */
+function renderLoans() {
+  const loans = state.allTx.filter((t) => t.type === "loan").sort((a, b) => b.date.localeCompare(a.date));
+  $("#loan-card").hidden = loans.length === 0;
+  if (!loans.length) return;
+  const today = todayStr();
+  $("#loan-summary").innerHTML = loans.map((l) => {
+    const name = esc(l.note || txName(l) || "Kredi");
+    if (!l.loan) return `<div class="loan-row" data-loan="${esc(l.id)}"><b>${name}</b> · ${esc(money(l.amount, l.currency || "TRY", 0))}
+      <span class="tag warn">ödeme planı yok</span> <button class="link small" type="button" data-loan-open="${esc(l.id)}">Planı gir</button></div>`;
+    const inst = state.allTx.filter((t) => t.loanId === l.id);
+    const open = inst.filter((t) => t.planned).sort((a, b) => a.date.localeCompare(b.date));
+    const paid = l.loan.n - open.length;
+    const left = open.reduce((a, t) => a + conv(t.amount, t.currency), 0);
+    const next = open.find((t) => t.date >= today) || open[0];
+    const pct = Math.round((paid / l.loan.n) * 100);
+    return `<div class="loan-row"><div class="bar-head"><span><b>${name}</b> · ${l.loan.n} taksitin ${paid}'${paid === 0 ? "ı" : "i"} ödendi</span>
+      <button class="link small" type="button" data-loan-open="${esc(l.id)}">Düzenle</button></div>
+      <div class="bar"><div style="width:${pct}%;background:#0369a1"></div></div>
+      <small class="muted">Kalan borç ${esc(money(left, undefined, 0))}${next ? ` · sonraki taksit ${esc(fmtDate(next.date))} ${esc(money(next.amount, next.currency || "TRY", 0))}` : " · bitti 🎉"}
+      · toplam faiz+masraf ${esc(money(Math.max(0, l.loan.n * l.loan.pay - l.amount), undefined, 0))}</small></div>`;
+  }).join("");
+}
+$("#loan-summary").addEventListener("click", (e) => {
+  const id = e.target.closest("[data-loan-open]")?.dataset.loanOpen;
+  const t = id && state.allTx.find((x) => x.id === id);
+  if (t) openTx(t);
+});
 
 function renderMembers(total) {
   const by = {};
@@ -738,7 +772,7 @@ function renderStory() {
   const d = ins.summary();
   const lines = [];
   const per = periodLabel(d.month);
-  if (!d.income && !d.expense) {
+  if (!d.income && !d.expense && !d.loanIn) {
     $("#story").innerHTML = `<p class="muted">${esc(per)} döneminde henüz gerçekleşen kayıt yok. Ekstre yükleyince burada sade bir özet göreceksin.</p>`;
   } else {
     lines.push(`<b>${esc(per)}</b>: ${esc(money(d.income))} gelir, ${esc(money(d.expense))} gider (${d.count} harcama).`);
@@ -751,6 +785,7 @@ function renderStory() {
     if (d.rise && d.rise[1] >= Math.max(200, d.rise[2] * 0.15) && d.rise[0] !== d.top?.[0]) {
       const c = catById(d.rise[0]); lines.push(`En çok artan: ${esc(c.icon || "")} <b>${esc(c.name)}</b> (+${esc(money(d.rise[1], undefined, 0))}).`);
     }
+    if (d.loanIn > 0) lines.push(`🏦 Kredi girişi ${esc(money(d.loanIn, undefined, 0))}: gelir sayılmadı, taksitleri her ay sabit gider.`);
     if (d.cash > 0) lines.push(`💵 Nakit çektiğin: <b>${esc(money(d.cash, undefined, 0))}</b> (giderin %${Math.max(1, Math.round((d.cash / d.expense) * 100))}).`);
     if (d.biggest) lines.push(`En büyük tek harcama: <b>${esc(txName(d.biggest) || catById(d.biggest.categoryId).name)}</b> ${esc(money(d.biggest.amount, d.biggest.currency || "TRY", 0))} (${esc(fmtDate(d.biggest.date))}).`);
     let html = `<ul class="story">${lines.map((l) => `<li>${l}</li>`).join("")}</ul>`;
@@ -787,7 +822,8 @@ function renderReview() {
         ${r.text ? `<small class="muted">${esc(r.text)}</small>` : ""}</div>
       <div class="rv-act">
         <button class="btn small" type="button" data-rv-ok="${esc(t.id)}" title="Sorun yok">✓</button>
-        <button class="btn small" type="button" data-rv-open="${esc(t.id)}">${r.kind === "uncat" ? "Kategori seç" : "Aç"}</button>
+        ${r.kind === "loanincome" ? "" : `<button class="btn small" type="button" data-rv-open="${esc(t.id)}">${r.kind === "uncat" ? "Kategori seç" : r.kind === "loanplan" ? "Planı gir" : "Aç"}</button>`}
+        ${r.kind === "loanincome" ? `<button class="btn small" type="button" data-rv-loan="${esc(t.id)}">🏦 Krediye çevir</button>` : ""}
         ${r.kind === "dup" ? `<button class="btn small btn-danger" type="button" data-rv-del="${esc(t.id)}">Sil</button>` : ""}
       </div></li>`;
   }).join("");
@@ -806,6 +842,7 @@ $("#review-list").addEventListener("click", async (e) => {
   if (!b) return;
   const uid = state.user.uid;
   if (b.dataset.rvOk) { b.disabled = true; await fb.updateTransaction(uid, b.dataset.rvOk, { reviewed: true }); }
+  else if (b.dataset.rvLoan) { const t = state.allTx.find((x) => x.id === b.dataset.rvLoan); if (t) openTx(t, { asLoan: true }); }
   else if (b.dataset.rvOpen) { const t = state.allTx.find((x) => x.id === b.dataset.rvOpen); if (t) openTx(t); }
   else if (b.dataset.rvDel && confirm("Bu kayıt silinsin mi? (Çift çekim değilse vazgeç)")) { await fb.deleteTransaction(uid, b.dataset.rvDel); toast("Silindi"); }
 });
@@ -1074,7 +1111,8 @@ function renderLedger() {
         runBal = e.balance;
         const cur = e.currency || "TRY";
         const a = num(e.amount);
-        const cell = (c, type) => (cur === c && e.type === type ? `<td class="num ${type === "income" ? "in" : "out"}">${a}</td>` : "<td></td>");
+        const ety = e.type === "loan" ? "income" : e.type;
+        const cell = (c, type) => (cur === c && ety === type ? `<td class="num ${type === "income" ? "in" : "out"}">${a}</td>` : "<td></td>");
         const c = catById(e.categoryId);
         const desc = txName(e) || e.note || c.name;
         html += `<tr class="clickable ${e.planned ? "planned" : ""}" data-ledger="${esc(e.id)}" data-kind="${e.kind}">
@@ -1147,6 +1185,18 @@ const dlg = $("#tx-dialog");
 const txForm = $("#tx-form");
 
 function fillCategoryOptions(type, selected) {
+  // Kredi: kategori yerine ödeme planı alanları
+  const loan = type === "loan";
+  $("#loan-field").hidden = !loan;
+  if (loan) {
+    $("#work-field").hidden = true; $("#repeat-field").hidden = true; txForm.work.checked = false;
+    txForm.categoryId.closest(".field").hidden = true;
+    txForm.categoryId.innerHTML = `<option value="loan" selected>🏦 Kredi</option>`;
+    if (!txForm.loanFirst.value && txForm.date.value) txForm.loanFirst.value = loanDate(txForm.date.value, 1);
+    lastCat = "loan";
+    loanCalc();
+    return;
+  }
   // Transferin ve iş avansı/harcamasının kategorisi yok; tekrarlama da anlamsız
   $("#work-field").hidden = type === "transfer";
   const tr = type === "transfer" || (txForm.work.checked && type !== "transfer");
@@ -1178,9 +1228,16 @@ function openTx(tx = null, opts = {}) {
   $("#tx-error").textContent = "";
   const isWork = tx?.type === "work";
   const type = isWork ? (tx.dir === "in" ? "income" : "expense") : tx?.type || "expense";
-  txForm.type.value = type;
+  txForm.type.value = opts.asLoan ? "loan" : type;
   txForm.work.checked = isWork;
-  fillCategoryOptions(type, tx?.categoryId);
+  const lp = tx?.loan;
+  const nextMonth = (ds) => { const m = shiftMonth(ds.slice(0, 7), 1); return `${m}-${String(Math.min(Number(ds.slice(8, 10)), daysIn(m))).padStart(2, "0")}`; };
+  txForm.loanN.value = lp?.n || "";
+  txForm.loanPay.value = lp ? String(lp.pay).replace(".", ",") : "";
+  txForm.loanFirst.value = lp?.first || (tx?.date ? nextMonth(tx.date) : "");
+  txForm.loanPaid.value = lp?.paid ?? "";
+  txForm.loanPaid.dataset.auto = lp ? "" : "1";
+  fillCategoryOptions(txForm.type.value, tx?.categoryId);
   catTouched = !!tx;
   txForm.amount.value = tx ? String(tx.amount).replace(".", ",") : "";
   txForm.currency.value = tx?.currency || "TRY";
@@ -1211,6 +1268,56 @@ function openTx(tx = null, opts = {}) {
   $("#tx-form").querySelector('[value="save"]').textContent = virtualCtx ? "Gerçekleşti olarak kaydet" : "Kaydet";
   dlg.showModal();
   if (!tx) setTimeout(() => txForm.amount.focus(), 50);
+}
+
+// ---------- Kredi ----------
+function loanCalc() {
+  const amount = parseAmount(txForm.amount.value), n = Number(txForm.loanN.value), pay = parseAmount(txForm.loanPay.value);
+  const first = txForm.loanFirst.value;
+  // Geçmişte başlamış kredide bugüne kadarki taksitler ödenmiş sayılır (kullanıcı değiştirebilir)
+  if (first && n && txForm.loanPaid.dataset.auto) {
+    let k = 0; for (let i = 0; i < n; i++) if (loanDate(first, i) < todayStr()) k++;
+    txForm.loanPaid.value = k;
+  }
+  const total = n * pay;
+  $("#loan-calc").innerHTML = n && pay > 0
+    ? `Toplam geri ödeme <b>${esc(money(total, undefined, 0))}</b>${amount > 0 ? ` · faiz + masraf <b>${esc(money(Math.max(0, total - amount), undefined, 0))}</b> (%${Math.round(((total - amount) / amount) * 100)})` : ""}${first ? ` · son taksit ${esc(new Date(loanDate(first, n - 1) + "T12:00").toLocaleDateString("tr-TR", { month: "long", year: "numeric" }))}` : ""}`
+    : "Bankanın ödeme planındaki taksit sayısını ve aylık taksidi yaz.";
+}
+const loanDate = (first, i) => { const m = shiftMonth(first.slice(0, 7), i); return `${m}-${String(Math.min(Number(first.slice(8, 10)), daysIn(m))).padStart(2, "0")}`; };
+["loanN", "loanPay", "loanFirst", "amount"].forEach((n) => txForm[n].addEventListener("input", () => txForm.type.value === "loan" && loanCalc()));
+txForm.loanPaid.addEventListener("input", () => { txForm.loanPaid.dataset.auto = ""; });
+
+async function saveLoan(amount) {
+  const n = Math.round(Number(txForm.loanN.value)), pay = parseAmount(txForm.loanPay.value), first = txForm.loanFirst.value;
+  const paid = Math.min(n, Math.max(0, Math.round(Number(txForm.loanPaid.value) || 0)));
+  if (!(n >= 1)) return ($("#tx-error").textContent = "Taksit sayısını yaz.");
+  if (!(pay > 0)) return ($("#tx-error").textContent = "Aylık taksit tutarını yaz.");
+  if (!first) return ($("#tx-error").textContent = "İlk taksit tarihini seç.");
+  const uid = state.user.uid;
+  const name = txForm.note.value.trim() || "Kredi";
+  const data = { type: "loan", amount, currency: txForm.currency.value, categoryId: "loan", date: txForm.date.value, note: name,
+    member: txForm.member.value, planned: false, loan: { n, pay, first, paid } };
+  dlg.close();
+  try {
+    let id = state.editingId;
+    if (id) await fb.updateTransaction(uid, id, { ...data, dir: fb.removeField(), splits: fb.removeField() });
+    else id = (await fb.addTransaction(uid, { ...data, source: "manual" })).id;
+    // Ödenmemiş eski plan silinir, yenisi kurulur; gerçekleşmiş (ekstreyle eşleşmiş) taksitlere dokunulmaz
+    const existing = state.allTx.filter((t) => t.loanId === id);
+    await Promise.all(existing.filter((t) => t.planned).map((t) => fb.deleteTransaction(uid, t.id)));
+    const done = new Set(existing.filter((t) => !t.planned).map((t) => t.inst?.n));
+    const catId = await createCategory("Kredi", "expense", "🏦");
+    const list = [];
+    for (let i = paid + 1; i <= n; i++) {
+      if (done.has(i)) continue;
+      list.push({ type: "expense", amount: pay, currency: data.currency, categoryId: catId, date: loanDate(first, i - 1),
+        note: `${name} taksidi ${i}/${n}`.slice(0, 200), member: data.member, planned: true, source: "loan", loanId: id,
+        inst: { n: i, of: n, m: "loan:" + id, a: pay } });
+    }
+    if (list.length) await fb.importTransactions(uid, list);
+    toast(`Kredi kaydedildi: gelir sayılmadı, ${list.length} taksit sabit gider olarak plana eklendi`);
+  } catch (err) { toast("Kaydedilemedi: " + (err.code || err.message)); }
 }
 
 function openVirtual(r, occ) {
@@ -1257,6 +1364,7 @@ txForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const amount = parseAmount(txForm.amount.value);
   if (!(amount > 0)) return ($("#tx-error").textContent = "Geçerli bir tutar gir.");
+  if (txForm.type.value === "loan") return saveLoan(amount);
   if (!txForm.categoryId.value) return ($("#tx-error").textContent = "Kategori seç.");
   if (!txForm.date.value) return ($("#tx-error").textContent = "Tarih seç.");
   const uid = state.user.uid;
@@ -1292,7 +1400,7 @@ txForm.addEventListener("submit", async (e) => {
     if (old && (old.categoryId !== data.categoryId || old.type !== data.type)) {
       if (old.splits) data.splits = fb.removeField();
       // İş kayıtları işyerine bağlanmaz: aynı mağazadan kişisel alışveriş de yapılabilir
-      if (data.type !== "work" && old.type !== "work") {
+      if (data.type !== "work" && old.type !== "work" && old.type !== "loan") {
         cat.learnMerchant(old.store || old.bankNote || old.note, data.categoryId);
         similar = cat.similarTx(old, data.categoryId).map((t) => t.id);
       }
@@ -1324,6 +1432,8 @@ txForm.addEventListener("submit", async (e) => {
 
 $("#tx-delete").addEventListener("click", async () => {
   if (!state.editingId || !confirm("Bu işlem silinsin mi?")) return;
+  const plans = state.allTx.filter((t) => t.loanId === state.editingId && t.planned);
+  if (plans.length) plans.forEach((t) => fb.deleteTransaction(state.user.uid, t.id).catch(console.error)); // ödenmemiş taksit planı da gider
   fb.deleteTransaction(state.user.uid, state.editingId).catch((err) => toast("Silinemedi: " + err.code));
   dlg.close();
   toast("Silindi");
@@ -1360,7 +1470,7 @@ $("#export-btn").addEventListener("click", async () => {
 
 // ---------- PWA ----------
 const helpers = { buildEvents, txParts: cat.txParts, NEW_CAT, newCatOption, askNewCategory, $, $$, esc, toast, parseAmount, num, money, conv, catById, todayStr, itemsTable, periodRange, periodOf, periodLabel, inPeriod };
-ins.init({ fb, state, helpers });
+ins.init({ fb, state, helpers, cat });
 helpers.reviewCount = (periods) => periods.reduce((a, p) => a + ins.reviewQueue(p).length, 0);
 import("./import.js").then((m) => m.setup({ fb, state, helpers }));
 let analysis = null;

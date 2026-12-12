@@ -165,6 +165,11 @@
           <div id="cat-breakdown" class="breakdown"></div>
         </div>
 
+        <div class="card" id="loan-card" hidden>
+          <h3>🏦 Krediler</h3>
+          <div id="loan-summary" class="breakdown"></div>
+        </div>
+
         <div class="card" id="work-card" hidden>
           <h3>💼 İş avansı</h3>
           <p class="muted small">Bu kayıtlar gelir, gider, bakiye ve bütçeye katılmaz.</p>
@@ -424,6 +429,7 @@
         <label><input type="radio" name="type" value="expense" checked /><span>Gider</span></label>
         <label><input type="radio" name="type" value="income" /><span>Gelir</span></label>
         <label><input type="radio" name="type" value="transfer" /><span>Transfer</span></label>
+        <label><input type="radio" name="type" value="loan" /><span>Kredi</span></label>
       </div>
       <div class="row2">
         <label class="field grow"><span>Tutar</span>
@@ -434,6 +440,19 @@
         </label>
       </div>
       <label class="field"><span>Kategori</span><select name="categoryId" required></select></label>
+      <div id="loan-field" hidden>
+        <p class="small muted">🏦 Kredi gelir sayılmaz, borçtur: para hesabına girer (bakiye artar), taksitler her ay <b>sabit gider</b> olarak planlanır.
+          Ekstre yüklendikçe ödenen taksitler planla eşleşir.</p>
+        <div class="row2">
+          <label class="field"><span>Taksit sayısı</span><input name="loanN" type="number" min="1" max="360" inputmode="numeric" /></label>
+          <label class="field grow"><span>Aylık taksit</span><input name="loanPay" inputmode="decimal" placeholder="0,00" autocomplete="off" /></label>
+        </div>
+        <div class="row2">
+          <label class="field grow"><span>İlk taksit tarihi</span><input name="loanFirst" type="date" /></label>
+          <label class="field"><span>Ödenmiş taksit</span><input name="loanPaid" type="number" min="0" inputmode="numeric" value="0" /></label>
+        </div>
+        <p class="small" id="loan-calc"></p>
+      </div>
       <label class="field"><span>Tarih</span><input name="date" type="date" required /></label>
       <label class="field" id="tx-member-field"><span>Kim?</span><select name="member"></select></label>
       <label class="field"><span>Açıklama / not</span><input name="note" maxlength="200" /></label>

@@ -127,7 +127,7 @@ function applyMapping() {
 }
 
 // ---------- Ortak önizleme ----------
-const TAGS = { "iş": "💼 iş · hesaba katılmaz", "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "nakit": "💵 nakit çekim · gider", "sözlük": "tahmin", "yapay zeka": "tahmin" };
+const TAGS = { "iş": "💼 iş · hesaba katılmaz", "öğrenildi": "öğrenildi", "fişten": "fişten", "düzenli": "planlıyla eşleşti", "transfer": "transfer", "nakit": "💵 nakit çekim · gider", "kredi": "🏦 kredi · gelir sayılmaz", "kredi taksidi": "🏦 kredi taksidi", "sözlük": "tahmin", "yapay zeka": "tahmin" };
 
 
 /** Tüm dosyaların satırlarını birleştirir; tekrarları, transferleri, fiş ve planlı eşleşmeleri bulur */
@@ -158,6 +158,8 @@ function pickCategory(p) {
   if (p.match && p.useMatch && p.match.type === cat.WORK) return Object.assign(p, { work: true, categoryId: cat.WORK, src: "iş" });
   if (p.transfer) return Object.assign(p, { categoryId: cat.TRANSFER, src: "transfer" });
   if (p.cash && cat.cashCat()) return Object.assign(p, { categoryId: cat.cashCat(), src: "nakit" });
+  if (p.loan) return Object.assign(p, { categoryId: cat.LOAN, src: "kredi" });
+  if (p.type === "expense" && !p.plan && cat.isLoanPayText(p.note) && cat.loanCat()) return Object.assign(p, { categoryId: cat.loanCat(), src: "kredi taksidi" });
   const m = cat.merchantCategory(p.note, p.type);
   if (m.id === cat.TRANSFER) return Object.assign(p, { transfer: true, why: "öğrenildi", categoryId: cat.TRANSFER, src: "transfer" });
   if (m.src === "öğrenildi") return Object.assign(p, { categoryId: m.id, src: m.src });
@@ -174,6 +176,7 @@ function renderPreview() {
   const catOpts = (p) => ctx.state.categories.filter((c) => c.type === p.type)
     .map((c) => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? "selected" : ""}>${esc(c.icon || "")} ${esc(c.name)}</option>`).join("")
     + `<option value="${cat.TRANSFER}" ${p.transfer ? "selected" : ""}>↔ Transfer (harcama/gelir değil)</option>`
+    + (p.type === "income" ? `<option value="${cat.LOAN}" ${p.categoryId === cat.LOAN ? "selected" : ""}>🏦 Kredi girişi (borç, gelir değil)</option>` : "")
     + `<option value="${cat.WORK}" ${p.work ? "selected" : ""}>💼 İş avansı / harcaması (hesaba katılmaz)</option>` + ctx.helpers.newCatOption;
   const planCell = (p, i) => !p.plan ? "" : `<br><label class="small"><input type="checkbox" data-plan="${i}" ${p.usePlan ? "checked" : ""} />
       📅 planlıyla eşleştir: ${esc(p.plan.recurring ? `${p.plan.recurring.name} (${p.plan.occurrence})` : `${p.plan.planned.note || ""} · ${p.plan.planned.date}`)}</label>`;
@@ -358,7 +361,8 @@ export function setup(c) {
     const toMatch = rows.filter(useReceipt);
     const toPlanned = rows.filter(usePlanned);
     const list = rows.filter((p) => !useReceipt(p) && !usePlanned(p)).map((p) => {
-      const t = { type: p.work ? cat.WORK : p.transfer ? "transfer" : p.type, amount: p.amount, currency,
+      const isLoan = !p.work && !p.transfer && p.categoryId === cat.LOAN;
+      const t = { type: p.work ? cat.WORK : p.transfer ? "transfer" : isLoan ? cat.LOAN : p.type, amount: p.amount, currency,
         categoryId: p.work ? cat.WORK : p.transfer ? cat.TRANSFER : p.categoryId,
         date: p.date, note: noteOf(p), bankNote: p.note.slice(0, 200), match: "bank", member, planned: false, source: "import" };
       if (p.work) t.dir = p.type === "income" ? "in" : "out";
@@ -412,6 +416,7 @@ export function setup(c) {
       const nReview = c.helpers.reviewCount?.(periods) || 0;
       toast(`${list.length - instPlans.size} hareket eklendi` + (toMatch.length ? `, ${toMatch.length} fiş bankayla teyit edildi` : "")
         + (toPlanned.length ? `, ${toPlanned.length} planlı kayıt gerçekleşti` : "") + (nT ? `, ${nT} transfer` : "") + (instPlans.size ? `, ${instPlans.size} gelecek taksit plana eklendi` : "")
+        + (rows.some((p) => p.categoryId === cat.LOAN) ? ". 🏦 Kredi girişi bulundu: ödeme planını Bakılacaklar'dan gir" : "")
         + (nReview ? `. ${nReview} tanesine bakman gerekiyor (Özet › Bakılacaklar)` : ". Bakılacak bir şey yok 👍"));
     } catch (err) {
       toast("Hata: " + (err.code || err.message));

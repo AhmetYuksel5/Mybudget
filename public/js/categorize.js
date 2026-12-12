@@ -41,6 +41,14 @@ export const isTransferText = (text) => TRANSFER_RE.test(String(text || "").repl
 const CASH_RE = /\batm\b|nakit (cek|çek)|para (cek|çek)|bankamatik|nakit avans/i;
 export const isCashText = (text) => CASH_RE.test(String(text || "").replace(/İ/g, "I").replace(/ı/g, "i"));
 export const cashCat = () => catIdByName("Nakit", "expense");
+// Kredi: banka hesabına giren kredi gelir değildir (borçtur); taksit ödemeleri "Kredi" kategorisinde sabit giderdir
+export const LOAN = "loan";
+const fold = (t) => String(t || "").replace(/İ/g, "i").replace(/I/g, "i").replace(/ı/g, "i").toLowerCase();
+const LOAN_WORD = /kredi|\bkrd\b|ihtiyac kredi|tasit kredi|konut kredi/;
+const NOT_LOAN = /kart|iade|faiz geri|puan|bonus|kredi notu|findeks/;
+export const isLoanText = (text) => { const t = fold(text); return LOAN_WORD.test(t) && !NOT_LOAN.test(t); };
+export const isLoanPayText = (text) => { const t = fold(text); return isLoanText(text) && /taksit|tahsil|odeme|ödeme|geri ode|anapara/.test(t); };
+export const loanCat = () => catIdByName("Kredi", "expense");
 
 const catsOf = (type) => ctx.state.categories.filter((c) => c.type === type);
 const validCat = (id, type) => !!id && ctx.state.categories.some((c) => c.id === id && c.type === type);
@@ -291,7 +299,7 @@ export function classifyRows(rows) {
     const accs = imported.get(`${p.date}|${p.amount}|${p.type}`);
     // Hesap adı biliniyorsa yalnızca aynı hesaptaki aynı hareket tekrar sayılır
     p.dup = !!accs && (!p.account || accs.has("") || accs.has(p.account));
-    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false, inst: null, cash: false });
+    Object.assign(p, { include: !p.dup, match: null, pair: null, pairRow: null, plan: null, transfer: false, why: "", changed: false, inst: null, cash: false, loan: false });
   });
   // Aynı hesabın çakışan iki ekstresi (ör. Kasım ve Aralık dökümünde ortak günler): ikinci kopya alınmaz
   const seen = new Map();
@@ -308,6 +316,7 @@ export function classifyRows(rows) {
     const pair = findTransferPair(p, p.account, rows);
     if (learned) Object.assign(p, { transfer: true, why: "öğrenildi" });
     else if (p.type === "expense" && isCashText(p.note)) { p.cash = true; return; }
+    else if (p.type === "income" && isLoanText(p.note) && !isTransferText(p.note)) { p.loan = true; return; }
     else if (isTransferText(p.note)) Object.assign(p, { transfer: true, why: "kart ödemesi / hesaplar arası" });
     if (pair?.tx) Object.assign(p, { transfer: true, pair: pair.tx, why: `karşılığı ${pair.tx.account || "diğer hesap"}: ${pair.tx.bankNote || pair.tx.note}` });
     else if (pair?.row) Object.assign(p, { transfer: true, pairRow: pair.row, why: `karşılığı ${pair.row.account || pair.row.file}: ${pair.row.note}` });

@@ -222,3 +222,20 @@ test("iki farklı eczane gruplanınca diğer eczaneler de o gruba girer", async 
   assert.equal(r2.group.sector, null);
   assert.equal(G.groupFor("BIM ATASEHIR", r2.groups), null);
 });
+
+test("kredi girişi gelir sayılmaz, kredi taksidi ve kredi kartı ödemesi ayrılır", () => {
+  state.allTx = []; state.recurring = []; state.merchantRules = {};
+  assert.equal(cat.isLoanText("IHTIYAC KREDISI KULLANDIRIM 123456"), true);
+  assert.equal(cat.isLoanText("KREDI KARTI ODEMESI"), false);
+  assert.equal(cat.isLoanPayText("KREDİ TAKSİT TAHSİLATI 3/24"), true);
+  assert.equal(cat.isLoanPayText("MIGROS"), false);
+  const rows = cat.classifyRows([
+    { date: "2026-12-02", amount: 100000, type: "income", note: "BIREYSEL KREDI KULLANDIRIM", file: "h" },
+    { date: "2026-12-03", amount: 60000, type: "income", note: "MAAS ODEMESI", file: "h" },
+    { date: "2026-12-04", amount: 5000, type: "expense", note: "KREDI KARTI ODEMESI", file: "h" },
+  ]);
+  assert.equal(rows[0].loan, true);
+  assert.equal(rows[1].loan, false);
+  assert.equal(rows[2].loan, false);
+  assert.equal(rows[2].transfer, true);
+});
