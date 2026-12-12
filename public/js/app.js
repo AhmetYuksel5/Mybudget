@@ -103,7 +103,8 @@ function parseAmount(v) {
 }
 function fmtDate(s) {
   const [y, m, d] = s.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+  const opt = { day: "numeric", month: "short", ...(y !== new Date().getFullYear() ? { year: "numeric" } : {}) };
+  return new Date(y, m - 1, d).toLocaleDateString("tr-TR", opt);
 }
 function toast(msg) {
   const t = $("#toast");
@@ -679,16 +680,24 @@ function renderMembers(total) {
 }
 
 function renderTxList() {
-  const q = $("#search").value.trim().toLocaleLowerCase("tr");
+  const q = G.fold($("#search").value.trim());
   const type = $("#type-filter").value;
-  const list = state.transactions.filter((t) => {
+  // Arama tüm aylarda yapılır: başka aya düşmüş bir kayıt da bulunur. Banka açıklaması, fiş ürünleri ve tutar da aranır.
+  const qn = q.replace(/\./g, "").replace(",", ".");
+  const list = (q ? state.allTx : state.transactions).filter((t) => {
     if (type && t.type !== type) return false;
     if (!q) return true;
-    const hay = `${cat.txParts(t).map((p) => catById(p.categoryId).name).join(" ")} ${t.store || ""} ${t.note || ""} ${t.member || ""}`.toLocaleLowerCase("tr");
-    return hay.includes(q);
+    const hay = `${cat.txParts(t).map((p) => catById(p.categoryId).name).join(" ")} ${t.store || ""} ${t.note || ""} ${t.bankNote || ""} ${t.member || ""} ${(t.items || []).map((i) => `${i.name || ""} ${i.product || ""}`).join(" ")}`;
+    const hay2 = G.fold(hay);
+    return hay2.includes(q) || (/^\d+(\.\d+)?$/.test(qn) && String(t.amount).startsWith(qn));
   });
-  if (!list.length) return ($("#tx-list").innerHTML = emptyLi("Kayıt bulunamadı."));
-  if (q || $("#tx-view").value === "flat") return ($("#tx-list").innerHTML = list.map(txItem).join(""));
+  if (!list.length) return ($("#tx-list").innerHTML = emptyLi(q ? "Hiçbir ayda bulunamadı." : "Kayıt bulunamadı."));
+  if (q) {
+    list.sort((a, b) => (a.date < b.date ? 1 : -1));
+    const head = `<li class="muted small" style="list-style:none;padding:.4rem .2rem">Tüm aylarda ${list.length} sonuç${list.length > 200 ? " (ilk 200)" : ""}</li>`;
+    return ($("#tx-list").innerHTML = head + list.slice(0, 200).map(txItem).join(""));
+  }
+  if ($("#tx-view").value === "flat") return ($("#tx-list").innerHTML = list.map(txItem).join(""));
   // Kategori görünümü: ana kategori → alt kategori → kayıtlar. Gruplar kategorilerin ta kendisidir (Özet ve Analiz ile aynı)
   $("#group-hint").hidden = !!state.profile.dndUsed;
   $("#tx-list").innerHTML = catTree(list).map(renderNode).join("");
