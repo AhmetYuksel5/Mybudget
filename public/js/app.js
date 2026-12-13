@@ -797,7 +797,7 @@ function renderKinds(list) {
   const head = (icon, color, name, small, total) => `<summary><span class="tx-icon" style="background:${esc(color)}22">${esc(icon)}</span>
     <span class="tx-main"><strong>${esc(name)}</strong><small>${small}</small></span>
     <span class="tx-amt expense">−${esc(money(total))}</span><span class="chev" aria-hidden="true">▸</span></summary>`;
-  const qtyTxt = (p) => { const q = Math.round(p.qty * 100) / 100; return /kg|lt|l\b/i.test(p.unit) ? `${q} ${p.unit}` : `${q} adet`; };
+  const qtyTxt = (p) => { const q = (Math.round(p.qty * 100) / 100).toLocaleString("tr-TR"); return /kg|lt|l\b/i.test(p.unit) ? `${q} ${p.unit}` : `${q} adet`; };
   const out = tree.filter((k) => k.count).sort((a, b) => b.total - a.total).map((k) => {
     const subs = [...k.subs].sort((a, b) => b[1].total - a[1].total).map(([g, sub]) => {
       const prods = [...sub.prods.values()].sort((a, b) => b.total - a.total).map((p) => `<li class="tx" data-id="${esc(p.last.id)}">

@@ -490,15 +490,48 @@ export function setup(c) {
         ${m.ambiguous ? '<span class="tag warn">birden çok aday</span>' : ""}${m.far ? `<br><small class="warn-text">Tarihler farklı (fiş ${esc(receipt.date)}, banka ${esc(m.tx.date)}) ama tutar kuruşuna kadar aynı. Aynı harcamaysa işaretli bırak; kayıt bankanın tarihinde kalır.</small>` : ""}<br><small class="muted">Eşleşince tek harcama olarak sayılır, fiş bankayı teyit eder.</small></p>`
         : `<p class="muted small">Bu fişe uyan banka hareketi henüz yok. Ekstre yüklenince otomatik eşleşir.</p>`}
       <p class="small"><label><input type="checkbox" id="r-work" ${receipt.work ? "checked" : ""} /> 💼 İş harcaması (iş avansından, hiçbir hesaba katılmaz)</label></p>
-      ${Math.abs(receipt.sum - receipt.total) > 1 && receipt.sum > 0 ? `<p class="error">Kalemlerin toplamı (${num(receipt.sum)}) fiş toplamıyla tutmuyor; kategori payları fiş toplamına oranlanır.</p>` : ""}
+      <p id="r-sumwarn"></p>
       <div id="r-split"></div>
-      <table class="ledger"><tr><th>Ürün</th><th>Kategori</th><th class="num">Tutar</th></tr>${
-        receipt.items.map((i, k) => `<tr><td class="desc">${esc(i.product || i.name)}<br><small class="muted">${esc(i.group || "")}${i.brand ? " · " + esc(i.brand) : ""}${i.qty ? ` · ${i.qty} ${esc(i.unit || "")}` : ""}${i.src === "öğrenildi" ? ' <span class="tag">öğrenildi</span>' : ""}</small></td>
-          <td><select data-item="${k}">${opts(i.categoryId)}</select></td>
-          <td class="num">${i.total != null ? num(i.total) : ""}</td></tr>`).join("")
-      }</table>`;
+      <div class="r-items">${receipt.items.map((i, k) => itemRow(i, k, opts)).join("")}</div>
+      <button class="btn btn-sm" type="button" id="r-add">＋ Ürün ekle</button>
+      <p class="muted small">Ürün adına, miktara, tutara, türe ve kategoriye dokunup düzeltebilirsin; yanlış okunan satırı 🗑 ile sil.</p>`;
     renderSplit();
+    updateSum();
     $("#receipt-status").textContent = `${receipt.items.length} kalem okundu.`;
+  }
+
+  // Düzenlenebilir fiş satırı
+  const UNITS = [["", "adet"], ["kg", "kg"], ["lt", "L"]];
+  function itemRow(i, k, opts) {
+    const { esc } = c.helpers;
+    const n = (v) => (v == null || v === "" ? "" : String(v).replace(".", ","));
+    const unit = /^kg/i.test(i.unit || "") ? "kg" : /^(lt|l|litre)$/i.test(i.unit || "") ? "lt" : "";
+    const groups = c.fb.PRODUCT_GROUPS.map((g) => `<option ${g === (i.group || "Diğer") ? "selected" : ""}>${esc(g)}</option>`).join("");
+    return `<div class="r-item" data-k="${k}">
+      <div class="r-row"><input class="r-name" data-f="product" value="${esc(i.product || i.name || "")}" placeholder="Ürün adı" maxlength="80" aria-label="Ürün adı" />
+        <button class="btn small r-del" type="button" data-del="${k}" aria-label="Satırı sil">🗑</button></div>
+      <div class="r-row">
+        <input class="r-qty" data-f="qty" inputmode="decimal" value="${n(i.qty)}" placeholder="1" aria-label="Miktar" />
+        <select data-f="unit" aria-label="Birim">${UNITS.map(([v, l]) => `<option value="${v}" ${v === unit ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <input class="r-amt" data-f="total" inputmode="decimal" value="${n(i.total)}" placeholder="Tutar" aria-label="Tutar" /><span class="muted">₺</span>
+      </div>
+      <div class="r-row">
+        <select data-f="group" aria-label="Tür">${groups}</select>
+        <select data-item="${k}" aria-label="Kategori">${opts(i.categoryId)}</select>
+      </div>
+      ${i.brand || i.src === "öğrenildi" || (i.name && i.product && i.name !== i.product) ? `<small class="muted">${i.name && i.name !== i.product ? "Fişte: " + esc(i.name) : ""}${i.brand ? " · " + esc(i.brand) : ""}${i.src === "öğrenildi" ? ' <span class="tag">öğrenildi</span>' : ""}</small>` : ""}
+    </div>`;
+  }
+  function updateSum() {
+    const { num } = c.helpers;
+    receipt.sum = receipt.items.reduce((a, i) => a + (Number(i.total) || 0), 0);
+    const t = currentTotal();
+    const el = $("#r-sumwarn");
+    if (!el) return;
+    if (receipt.sum > 0 && Math.abs(receipt.sum - t) > 1) {
+      el.className = "error small";
+      el.innerHTML = `Kalemlerin toplamı ${num(receipt.sum)} ₺, fiş toplamı ${num(t)} ₺. <button class="btn small" type="button" id="r-fix-total">Toplamı ${num(receipt.sum)} ₺ yap</button>`;
+    } else { el.className = ""; el.textContent = ""; }
   }
 
   function currentTotal() {
@@ -531,16 +564,48 @@ export function setup(c) {
     }
     if (e.target.id === "r-match") receipt.useBank = e.target.checked;
     if (e.target.id === "r-work") receipt.work = e.target.checked;
-    if (e.target.id === "r-total") renderSplit();
+    if (e.target.id === "r-total") { renderSplit(); updateSum(); }
+    const f = e.target.dataset.f;
+    if (f) {
+      const i = receipt.items[+e.target.closest(".r-item").dataset.k];
+      if (f === "product") {
+        i.product = e.target.value.trim();
+        if (!i.name) i.name = i.product;
+        // Ad değiştiyse ve kategori elle seçilmediyse öğrenilmiş kural / tahmin yeniden denenir
+        if (i.src !== "elle") { const r = cat.itemCategory({ ...i, category: "" }, receipt.storeCat); i.categoryId = r.id; i.src = r.src; e.target.closest(".r-item").querySelector("[data-item]").value = r.id; }
+      } else if (f === "qty") i.qty = c.helpers.parseAmount(e.target.value) || null;
+      else if (f === "unit") i.unit = e.target.value;
+      else if (f === "total") i.total = c.helpers.parseAmount(e.target.value) || null;
+      else if (f === "group") i.group = e.target.value;
+      i.unitPrice = null; // kaydederken miktar ve tutardan yeniden hesaplanır
+      renderSplit();
+      updateSum();
+    }
     if (e.target.id === "r-date") { receipt.date = e.target.value; receipt.dateMissing = false; receipt.useBank = undefined; renderReceipt(); }
   });
 
+  $("#receipt-result").addEventListener("click", (e) => {
+    if (e.target.closest("#r-add")) {
+      receipt.items.push({ name: "", product: "", group: "Diğer", qty: 1, unit: "", total: null, categoryId: receipt.storeCat || cat.otherCat("expense"), src: "elle" });
+      renderReceipt();
+      const rows = document.querySelectorAll(".r-item .r-name");
+      rows[rows.length - 1]?.focus();
+    } else if (e.target.closest("[data-del]")) {
+      receipt.items.splice(+e.target.closest("[data-del]").dataset.del, 1);
+      renderReceipt();
+    } else if (e.target.closest("#r-fix-total")) {
+      receipt.total = Math.round(receipt.sum * 100) / 100;
+      $("#r-total").value = String(receipt.total).replace(".", ",");
+      receipt.useBank = undefined; // tutar değişti: banka eşleşmesi yeniden aranır
+      renderReceipt();
+    }
+  });
   c.helpers.$$(".receipt-input").forEach((inp) => inp.addEventListener("change", onReceiptFile));
   $("#receipt-save").addEventListener("click", async () => {
     const total = c.helpers.parseAmount($("#r-total").value);
     if (!(total > 0)) return toast("Toplam geçersiz");
     const store = $("#r-store").value.trim();
-    const items = receipt.items.map((i) => ({
+    const items = receipt.items.filter((i) => (i.product || i.name || "").trim() || Number(i.total) > 0).map((i) => ({
       name: String(i.name || "").slice(0, 120), product: String(i.product || i.name || "").slice(0, 80),
       brand: String(i.brand || "").slice(0, 40), group: String(i.group || "Diğer").slice(0, 40),
       qty: Number(i.qty) || null, unit: String(i.unit || "").slice(0, 10),

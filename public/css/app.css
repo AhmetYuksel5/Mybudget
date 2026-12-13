@@ -375,3 +375,17 @@ dialog input[type=file] { margin: .5rem 0; }
 .an-modal-body { padding: .8rem 1rem 1.2rem; overflow: auto; }
 @media (min-width: 900px) { .an-tiles { grid-template-columns: repeat(3, 1fr); } }
 
+
+/* Fiş satırlarını düzenleme */
+.r-items { display: flex; flex-direction: column; gap: .5rem; margin: .5rem 0; }
+.r-item { border: 1px solid var(--border); border-radius: 12px; padding: .5rem; display: flex; flex-direction: column; gap: .35rem; background: var(--surface); }
+.r-row { display: flex; gap: .35rem; align-items: center; }
+.r-row > input, .r-row > select { min-width: 0; padding: .45rem .5rem; font: inherit; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.r-name { flex: 1; font-weight: 600; }
+.r-qty { width: 4.2rem; }
+.r-amt { flex: 1; text-align: right; }
+.r-row > select { flex: 1; }
+.r-row > select[data-f=unit] { flex: 0 0 4.4rem; }
+.r-del { flex: none; }
+#r-sumwarn .btn { margin-left: .3rem; }
+#receipt-result input[type=checkbox] { width: 1.1rem; height: 1.1rem; padding: 0; margin: 0 .35rem 0 0; vertical-align: -2px; display: inline-block; }
